@@ -70,7 +70,6 @@ class HomeActivity : AppCompatActivity() {
         root.removeAllViews()
         firstFocusView = null
 
-        // Fancy Brand Header at top of dashboard
         root.addView(TextView(this).apply {
             text = "♠️𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ ♠️"
             textSize = 22f
@@ -79,9 +78,9 @@ class HomeActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 8)
         })
 
-        // Dynamic Greeting (switches at 12pm)
+        val timeStr = SimpleDateFormat("h:mm a", Locale.US).format(Date())
         root.addView(TextView(this).apply {
-            text = currentGreeting()
+            text = "${currentGreeting()} • $timeStr"
             textSize = 30f
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
@@ -95,33 +94,31 @@ class HomeActivity : AppCompatActivity() {
             setPadding(0, 4, 0, 14)
         })
 
-        // EPG Status + Refresh bar
         val epgRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#111827"))
-                setStroke(1, Color.parseColor("#334155"))
-                cornerRadius = 16f
+                setColor(Color.parseColor("#0B3B4A"))
+                setStroke(2, Color.parseColor("#22D3EE"))
+                cornerRadius = 18f
             }
-            setPadding(18, 10, 18, 10)
+            setPadding(18, 12, 18, 12)
         }
         val epgStatusTv = TextView(this).apply {
-            text = IptvRepository.epgStatusText
-            textSize = 12f
-            setTextColor(Color.parseColor("#94A3B8"))
+            text = "EPG: ${IptvRepository.epgStatusText}"
+            textSize = 13f
+            setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val epgBtn = TextView(this).apply {
             text = "🔄 Refresh EPG"
-            textSize = 12f
-            setTextColor(Color.parseColor("#22D3EE"))
+            textSize = 13f
+            setTextColor(Color.BLACK)
             setTypeface(null, Typeface.BOLD)
-            setPadding(14, 8, 14, 8)
+            setPadding(16, 10, 16, 10)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0F172A"))
-                setStroke(1, Color.parseColor("#22D3EE"))
-                cornerRadius = 12f
+                setColor(Color.parseColor("#22D3EE"))
+                cornerRadius = 14f
             }
             isFocusable = true
             isFocusableInTouchMode = false
@@ -131,12 +128,13 @@ class HomeActivity : AppCompatActivity() {
                     Toast.makeText(this@HomeActivity, "No portal saved", Toast.LENGTH_SHORT).show()
                     return@setOnClickListener
                 }
-                epgStatusTv.text = "Refreshing EPG..."
+                epgStatusTv.text = "EPG: Refreshing..."
                 lifecycleScope.launch {
                     val (ok, msg) = withContext(Dispatchers.IO) {
                         IptvRepository.reloadEpgOnly(portal)
                     }
-                    epgStatusTv.text = msg
+                    epgStatusTv.text = "EPG: $msg"
+                    Toast.makeText(this@HomeActivity, msg, Toast.LENGTH_SHORT).show()
                     if (ok) buildDashboard()
                 }
             }
@@ -145,7 +143,6 @@ class HomeActivity : AppCompatActivity() {
         epgRow.addView(epgBtn)
         root.addView(epgRow)
 
-        // Hero / Last Watched OR Inline Player
         val last = prefs.getLastWatched()
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -246,7 +243,6 @@ class HomeActivity : AppCompatActivity() {
         }
         root.addView(hero)
 
-        // 2x3 Grid Tiles
         root.addView(tileRow(
             TileData("📺", "Live TV", "${IptvRepository.liveItems.size} channels", "#1D4ED8", "#3B82F6") {
                 openBrowser(ContentType.LIVE, guideMode = false)
@@ -272,18 +268,15 @@ class HomeActivity : AppCompatActivity() {
             }
         ))
 
-        // Favourites Section
         val favUrls = prefs.getFavourites()
         val favItems = IptvRepository.liveItems.filter { favUrls.contains(it.streamUrl) }.take(6)
         root.addView(sectionTitle("★ Favourites"))
         root.addView(horizontalCards(favItems, "Tap a channel and favourite to see it here"))
 
-        // Recently Watched Section
         val recent = prefs.getRecentItems().take(6)
         root.addView(sectionTitle("🕒 Recently watched"))
         root.addView(horizontalCards(recent, "Channels you open will appear here"))
 
-        // Bottom nav bar
         root.addView(bottomNav())
         firstFocusView?.requestFocus()
     }
