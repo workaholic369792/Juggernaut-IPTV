@@ -6,9 +6,11 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.juggernaut.iptv.data.IptvRepository
@@ -22,6 +24,7 @@ class HomeActivity : AppCompatActivity() {
 
     private lateinit var prefs: PrefsManager
     private lateinit var root: LinearLayout
+    private var firstFocusView: View? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,7 +35,7 @@ class HomeActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#090B10"))
             setPadding(28, 28, 28, 12)
         }
-        val scroll = android.widget.ScrollView(this)
+        val scroll = ScrollView(this)
         scroll.addView(root)
         setContentView(scroll)
 
@@ -41,6 +44,7 @@ class HomeActivity : AppCompatActivity() {
 
     private fun buildDashboard() {
         root.removeAllViews()
+        firstFocusView = null
 
         // Greeting
         root.addView(TextView(this).apply {
@@ -121,6 +125,10 @@ class HomeActivity : AppCompatActivity() {
             ).apply { leftMargin = 14 }
             setOnClickListener { openBrowser(ContentType.LIVE) }
         }
+        makeTvFocusable(btnKeep)
+        makeTvFocusable(btnList)
+        if (firstFocusView == null) firstFocusView = btnKeep
+
         heroBtnRow.addView(btnKeep)
         heroBtnRow.addView(btnList)
         hero.addView(heroBtnRow)
@@ -155,6 +163,21 @@ class HomeActivity : AppCompatActivity() {
 
         // Bottom nav bar
         root.addView(bottomNav())
+
+        firstFocusView?.requestFocus()
+    }
+
+    private fun makeTvFocusable(view: View) {
+        view.isFocusable = true
+        view.isFocusableInTouchMode = false
+        view.setOnFocusChangeListener { v, hasFocus ->
+            v.animate()
+                .scaleX(if (hasFocus) 1.06f else 1f)
+                .scaleY(if (hasFocus) 1.06f else 1f)
+                .setDuration(120)
+                .start()
+            v.alpha = if (hasFocus) 1f else 0.88f
+        }
     }
 
     private fun sectionTitle(text: String): TextView = TextView(this).apply {
@@ -193,6 +216,7 @@ class HomeActivity : AppCompatActivity() {
                     }
                     setOnClickListener { launchPlayer(item.streamUrl, item.name) }
                 }
+                makeTvFocusable(card)
                 card.addView(TextView(this).apply {
                     text = item.name
                     textSize = 16f
@@ -241,6 +265,7 @@ class HomeActivity : AppCompatActivity() {
             }
             setOnClickListener { tile.onClick() }
         }
+        makeTvFocusable(card)
         card.addView(TextView(this).apply {
             text = tile.icon
             textSize = 26f
@@ -276,7 +301,7 @@ class HomeActivity : AppCompatActivity() {
             ).apply { topMargin = 28 }
         }
         listOf("🏠 Home", "📺 Live", "🎬 Movies", "🔍 Search", "⚙ Portal").forEachIndexed { idx, label ->
-            nav.addView(TextView(this).apply {
+            val navItem = TextView(this).apply {
                 text = label
                 textSize = 14f
                 setTextColor(if (idx == 0) Color.parseColor("#22D3EE") else Color.parseColor("#94A3B8"))
@@ -289,7 +314,9 @@ class HomeActivity : AppCompatActivity() {
                         4 -> startActivity(Intent(this@HomeActivity, LoginActivity::class.java).putExtra("EDIT_PORTAL", true))
                     }
                 }
-            })
+            }
+            makeTvFocusable(navItem)
+            nav.addView(navItem)
         }
         return nav
     }
