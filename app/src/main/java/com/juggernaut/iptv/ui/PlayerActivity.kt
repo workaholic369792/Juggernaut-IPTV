@@ -27,7 +27,7 @@ class PlayerActivity : AppCompatActivity() {
         streamQueue.add(primaryUrl)
         streamQueue.addAll(fallbacks)
 
-        binding.tvOverlayInfo.text = "JUGGERNAUT • $title"
+        binding.tvOverlayInfo.text = "♠️𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ ♠️ • $title"
         startPlayback()
     }
 
