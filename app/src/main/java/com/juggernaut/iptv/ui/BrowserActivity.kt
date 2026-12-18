@@ -8,8 +8,10 @@ import android.text.TextWatcher
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.juggernaut.iptv.R
@@ -18,6 +20,9 @@ import com.juggernaut.iptv.data.PrefsManager
 import com.juggernaut.iptv.databinding.ActivityBrowserBinding
 import com.juggernaut.iptv.model.ContentType
 import com.juggernaut.iptv.model.MediaItemModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class BrowserActivity : AppCompatActivity() {
 
@@ -48,8 +53,6 @@ class BrowserActivity : AppCompatActivity() {
             ContentType.SERIES -> IptvRepository.seriesItems
         }
 
-        allCategories = rawList.map { it.category.ifBlank { "General" } }.distinct().sorted()
-
         binding.rvCategories.layoutManager = LinearLayoutManager(this)
         categoryAdapter = CategoryAdapter(emptyList(), selectedCategory) { chosen ->
             selectedCategory = chosen
@@ -58,14 +61,20 @@ class BrowserActivity : AppCompatActivity() {
         binding.rvCategories.adapter = categoryAdapter
 
         binding.rvItems.layoutManager = LinearLayoutManager(this)
-        mediaAdapter = MediaAdapter(emptyList()) { item ->
-            val i = Intent(this, PlayerActivity::class.java).apply {
-                putExtra("STREAM_URL", item.streamUrl)
-                putExtra("TITLE", item.name)
-                putStringArrayListExtra("FALLBACKS", ArrayList(item.fallbackUrls))
+        mediaAdapter = MediaAdapter(
+            emptyList(),
+            onClick = { item ->
+                val i = Intent(this, PlayerActivity::class.java).apply {
+                    putExtra("STREAM_URL", item.streamUrl)
+                    putExtra("TITLE", item.name)
+                    putStringArrayListExtra("FALLBACKS", ArrayList(item.fallbackUrls))
+                }
+                startActivity(i)
+            },
+            onLongClick = { item ->
+                showHideChannelDialog(item)
             }
-            startActivity(i)
-        }
+        )
         binding.rvItems.adapter = mediaAdapter
 
         binding.btnManageGroups.setOnClickListener { showManageGroupsDialog() }
@@ -76,27 +85,68 @@ class BrowserActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
 
-        refreshFilteredContent()
+        // Build categories and initial filter off the main thread
+        lifecycleScope.launch {
+            allCategories = withContext(Dispatchers.Default) {
+                rawList.map { it.category.ifBlank { "General " } }.distinct().sorted()
+            }
+            refreshFilteredContent()
+        }
     }
 
     private fun refreshFilteredContent() {
-        val hidden = prefs.getHiddenCategories(contentType.name)
-        val visibleCats = listOf("ALL") + allCategories.filterNot { hidden.contains(it) }
+        val hiddenCats = prefs.getHiddenCategories(contentType.name)
+        val hiddenChannels = prefs.getHiddenChannels(contentType.name)
 
+        val visibleCats = listOf("ALL") + allCategories.filterNot { hiddenCats.contains(it) }
         if (!visibleCats.contains(selectedCategory)) {
             selectedCategory = "ALL"
         }
         categoryAdapter.update(visibleCats, selectedCategory)
 
         val query = binding.etSearch.text?.toString()?.trim()?.lowercase().orEmpty()
-        val filtered = rawList.filter { item ->
-            val cat = item.category.ifBlank { "General" }
-            val notHidden = !hidden.contains(cat)
-            val matchesCat = selectedCategory == "ALL" || cat == selectedCategory
-            val matchesQuery = query.isEmpty() || item.name.lowercase().contains(query)
-            notHidden && matchesCat && matchesQuery
+
+        lifecycleScope.launch {
+            val filtered = withContext(Dispatchers.Default) {
+                rawList.filter { item ->
+                    val cat = item.category.ifBlank { "General" }
+                    val notHiddenCat = !hiddenCats.contains(cat)
+                    val notHiddenChannel = !hiddenChannels.contains(item.streamUrl)
+                    val matchesCat = selectedCategory == "ALL" || cat == selectedCategory
+                    val matchesQuery = query.isEmpty() || item.name.lowercase().contains(query)
+                    notHiddenCat && notHiddenChannel && matchesCat && matchesQuery
+                }
+            }
+            mediaAdapter.updateList(filtered)
         }
-        mediaAdapter.updateList(filtered)
+    }
+
+    private fun showHideChannelDialog(item: MediaItemModel) {
+        val hidden = prefs.getHiddenChannels(contentType.name).toMutableSet()
+        val isHidden = hidden.contains(item.streamUrl)
+        val actionLabel = if (isHidden) "SHOW CHANNEL" else "HIDE CHANNEL"
+
+        AlertDialog.Builder(this)
+            .setTitle(item.name)
+            .setMessage("Category: ${item.category}")
+            .setPositiveButton(actionLabel) { _, _ ->
+                if (isHidden) {
+                    hidden.remove(item.streamUrl)
+                    Toast.makeText(this, "Channel restored", Toast.LENGTH_SHORT).show()
+                } else {
+                    hidden.add(item.streamUrl)
+                    Toast.makeText(this, "Channel hidden", Toast.LENGTH_SHORT).show()
+                }
+                prefs.setHiddenChannels(contentType.name, hidden)
+                refreshFilteredContent()
+            }
+            .setNeutralButton("SHOW ALL HIDDEN") { _, _ ->
+                prefs.setHiddenChannels(contentType.name, emptySet())
+                Toast.makeText(this, "All hidden channels restored", Toast.LENGTH_SHORT).show()
+                refreshFilteredContent()
+            }
+            .setNegativeButton("CANCEL", null)
+            .show()
     }
 
     private fun showManageGroupsDialog() {
@@ -171,7 +221,8 @@ class BrowserActivity : AppCompatActivity() {
 
     class MediaAdapter(
         private var items: List<MediaItemModel>,
-        private val onClick: (MediaItemModel) -> Unit
+        private val onClick: (MediaItemModel) -> Unit,
+        private val onLongClick: (MediaItemModel) -> Unit
     ) : RecyclerView.Adapter<MediaAdapter.VH>() {
 
         class VH(val container: LinearLayout, val title: TextView, val sub: TextView) : RecyclerView.ViewHolder(container)
@@ -205,14 +256,18 @@ class BrowserActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
             holder.title.text = item.name
-            if (item.type == ContentType.LIVE) {
-                val (now, next) = IptvRepository.getNowAndNext(item.epgChannelId)
-                val backupTag = if (item.fallbackUrls.isNotEmpty()) " • ${item.fallbackUrls.size + 1} Auto-Failover Feeds" else ""
-                holder.sub.text = "[${item.category}] $now  $next$backupTag"
-            } else {
-                holder.sub.text = item.category
-            }
+            
+            // Simplified subtitle so UI thread doesn't scan huge EPG on every bind
+            val backupTag = if (item.type == ContentType.LIVE && item.fallbackUrls.isNotEmpty()) {
+                " • ${item.fallbackUrls.size + 1} Feeds"
+            } else ""
+            holder.sub.text = "[${item.category}]$backupTag"
+
             holder.container.setOnClickListener { onClick(item) }
+            holder.container.setOnLongClickListener {
+                onLongClick(item)
+                true
+            }
         }
 
         override fun getItemCount(): Int = items.size
