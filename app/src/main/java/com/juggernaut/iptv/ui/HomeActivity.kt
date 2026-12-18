@@ -56,13 +56,13 @@ class HomeActivity : AppCompatActivity() {
         root.removeAllViews()
         firstFocusView = null
 
-        // Brand Header
+        // Fancy Brand Header ABOVE Good morning
         root.addView(TextView(this).apply {
             text = "𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ"
-            textSize = 16f
+            textSize = 18f
             setTextColor(Color.parseColor("#22D3EE"))
             setTypeface(null, Typeface.BOLD)
-            setPadding(0, 0, 0, 8)
+            setPadding(0, 0, 0, 6)
         })
 
         // Greeting
@@ -110,6 +110,11 @@ class HomeActivity : AppCompatActivity() {
             playerView = pv
             hero.addView(pv)
         } else {
+            val (nowShow, nextShow) = if (last != null) {
+                IptvRepository.getNowAndNext(last.epgChannelId, last.category, last.name)
+            } else {
+                "Ready" to ""
+            }
             hero.addView(TextView(this).apply {
                 text = if (last != null) "LAST WATCHED • ${last.category}" else "READY TO STREAM"
                 textSize = 13f
@@ -120,10 +125,10 @@ class HomeActivity : AppCompatActivity() {
                 textSize = 24f
                 setTextColor(Color.WHITE)
                 setTypeface(null, Typeface.BOLD)
-                setPadding(0, 8, 0, 10)
+                setPadding(0, 8, 0, 4)
             })
             hero.addView(TextView(this).apply {
-                text = "Live TV • ${IptvRepository.liveItems.size} channels active in selected groups"
+                text = if (last != null) "Now: $nowShow  •  $nextShow" else "Live TV • ${IptvRepository.liveItems.size} channels active in selected groups"
                 textSize = 13f
                 setTextColor(Color.parseColor("#94A3B8"))
                 setPadding(0, 0, 0, 18)
@@ -142,7 +147,7 @@ class HomeActivity : AppCompatActivity() {
                 setPadding(28, 16, 28, 16)
                 setOnClickListener {
                     if (last != null) playInline(last)
-                    else openBrowser(ContentType.LIVE)
+                    else openBrowser(ContentType.LIVE, guideMode = false)
                 }
             }
             val btnList = TextView(this).apply {
@@ -160,7 +165,7 @@ class HomeActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { leftMargin = 14 }
-                setOnClickListener { openBrowser(ContentType.LIVE) }
+                setOnClickListener { openBrowser(ContentType.LIVE, guideMode = false) }
             }
             makeTvFocusable(btnKeep)
             makeTvFocusable(btnList)
@@ -173,17 +178,26 @@ class HomeActivity : AppCompatActivity() {
         root.addView(hero)
 
         // 2x3 Grid Tiles
-        val epgStatus = if (IptvRepository.hasEpg()) "EPG Loaded" else "Tap to load EPG"
         root.addView(tileRow(
-            TileData("📺", "Live TV", "${IptvRepository.liveItems.size} channels", "#1D4ED8", "#3B82F6") { openBrowser(ContentType.LIVE) },
-            TileData("🎬", "Movies", "Discover", "#DC2626", "#F97316") { openBrowser(ContentType.VOD) }
+            TileData("📺", "Live TV", "${IptvRepository.liveItems.size} channels", "#1D4ED8", "#3B82F6") {
+                openBrowser(ContentType.LIVE, guideMode = false)
+            },
+            TileData("🎬", "Movies", "Discover", "#DC2626", "#F97316") {
+                openBrowser(ContentType.VOD, guideMode = false)
+            }
         ))
         root.addView(tileRow(
-            TileData("📼", "Series", "Discover", "#7C3AED", "#A855F7") { openBrowser(ContentType.SERIES) },
-            TileData("📅", "TV Guide", epgStatus, "#059669", "#10B981") { openTvGuide() }
+            TileData("📼", "Series", "Discover", "#7C3AED", "#A855F7") {
+                openBrowser(ContentType.SERIES, guideMode = false)
+            },
+            TileData("📅", "TV Guide", "What's on now", "#059669", "#10B981") {
+                openTvGuide()
+            }
         ))
         root.addView(tileRow(
-            TileData("🔍", "Search", "Find anything", "#D97706", "#F59E0B") { openBrowser(ContentType.LIVE) },
+            TileData("🔍", "Search", "Find anything", "#D97706", "#F59E0B") {
+                openBrowser(ContentType.LIVE, guideMode = false)
+            },
             TileData("⚙", "Groups", "Change selected groups", "#BE185D", "#EC4899") {
                 startActivity(Intent(this, GroupPickerActivity::class.java))
             }
@@ -238,19 +252,7 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun openTvGuide() {
-        if (IptvRepository.hasEpg()) {
-            openBrowser(ContentType.LIVE)
-            return
-        }
-        val portal = prefs.getPortal()
-        if (portal == null) {
-            openBrowser(ContentType.LIVE)
-            return
-        }
-        lifecycleScope.launch {
-            IptvRepository.reloadEpgOnly(portal)
-            openBrowser(ContentType.LIVE)
-        }
+        openBrowser(ContentType.LIVE, guideMode = true)
     }
 
     private fun makeTvFocusable(view: View) {
@@ -394,8 +396,8 @@ class HomeActivity : AppCompatActivity() {
                 setPadding(22, 10, 22, 10)
                 setOnClickListener {
                     when (idx) {
-                        1 -> openBrowser(ContentType.LIVE)
-                        2 -> openBrowser(ContentType.VOD)
+                        1 -> openBrowser(ContentType.LIVE, guideMode = false)
+                        2 -> openBrowser(ContentType.VOD, guideMode = false)
                         3 -> openTvGuide()
                         4 -> startActivity(Intent(this@HomeActivity, LoginActivity::class.java).putExtra("EDIT_PORTAL", true))
                     }
@@ -407,8 +409,11 @@ class HomeActivity : AppCompatActivity() {
         return nav
     }
 
-    private fun openBrowser(type: ContentType) {
-        startActivity(Intent(this, BrowserActivity::class.java).putExtra("CONTENT_TYPE", type.name))
+    private fun openBrowser(type: ContentType, guideMode: Boolean) {
+        startActivity(Intent(this, BrowserActivity::class.java).apply {
+            putExtra("CONTENT_TYPE", type.name)
+            putExtra("GUIDE_MODE", guideMode)
+        })
     }
 
     data class TileData(
