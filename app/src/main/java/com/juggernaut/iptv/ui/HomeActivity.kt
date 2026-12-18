@@ -2,62 +2,315 @@ package com.juggernaut.iptv.ui
 
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
-import com.juggernaut.iptv.databinding.ActivityHomeBinding
 import com.juggernaut.iptv.model.ContentType
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class HomeActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivityHomeBinding
     private lateinit var prefs: PrefsManager
-
-    private val themes = listOf(
-        intArrayOf(Color.parseColor("#090B10"), Color.parseColor("#0F172A")),
-        intArrayOf(Color.parseColor("#06121E"), Color.parseColor("#0A2E38")),
-        intArrayOf(Color.parseColor("#14091A"), Color.parseColor("#2A0F36")),
-        intArrayOf(Color.parseColor("#160D06"), Color.parseColor("#331A08"))
-    )
+    private lateinit var root: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityHomeBinding.inflate(layoutInflater)
-        setContentView(binding.root)
         prefs = PrefsManager(this)
 
-        applyTheme(prefs.getWallpaperIndex())
-
-        binding.tvLiveCount.text = "${IptvRepository.liveItems.size} Channels"
-        binding.tvVodCount.text = "${IptvRepository.vodItems.size} Movies"
-        binding.tvSeriesCount.text = "${IptvRepository.seriesItems.size} Series"
-
-        binding.cardLiveTv.setOnClickListener { openBrowser(ContentType.LIVE) }
-        binding.cardMovies.setOnClickListener { openBrowser(ContentType.VOD) }
-        binding.cardSeries.setOnClickListener { openBrowser(ContentType.SERIES) }
-
-        binding.btnWallpaper.setOnClickListener {
-            val next = (prefs.getWallpaperIndex() + 1) % themes.size
-            prefs.setWallpaperIndex(next)
-            applyTheme(next)
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#090B10"))
+            setPadding(28, 28, 28, 12)
         }
+        val scroll = android.widget.ScrollView(this)
+        scroll.addView(root)
+        setContentView(scroll)
 
-        binding.btnChangePortal.setOnClickListener {
-            prefs.clearPortal()
-            startActivity(Intent(this, LoginActivity::class.java).putExtra("EDIT_PORTAL", true))
-            finish()
-        }
+        buildDashboard()
     }
 
-    private fun applyTheme(index: Int) {
-        val colors = themes[index % themes.size]
-        val grad = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors)
-        binding.homeRoot.background = grad
+    private fun buildDashboard() {
+        root.removeAllViews()
+
+        // Greeting
+        root.addView(TextView(this).apply {
+            text = "Good morning"
+            textSize = 30f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+        })
+        val dateStr = SimpleDateFormat("EEEE, MMMM d", Locale.US).format(Date())
+        root.addView(TextView(this).apply {
+            text = dateStr
+            textSize = 15f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 4, 0, 20)
+        })
+
+        // Hero / Last Watched card
+        val last = prefs.getLastWatched()
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
+                Color.parseColor("#0F172A"), Color.parseColor("#1E1B4B")
+            )).apply {
+                cornerRadius = 28f
+                setStroke(1, Color.parseColor("#334155"))
+            }
+            setPadding(28, 24, 28, 24)
+        }
+        hero.addView(TextView(this).apply {
+            text = if (last != null) "LAST WATCHED • ${last.category}" else "READY TO STREAM"
+            textSize = 13f
+            setTextColor(Color.parseColor("#22D3EE"))
+        })
+        hero.addView(TextView(this).apply {
+            text = last?.name ?: "No channel selected yet"
+            textSize = 24f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 8, 0, 10)
+        })
+        hero.addView(TextView(this).apply {
+            text = "Live TV • ${IptvRepository.liveItems.size} channels active in selected groups"
+            textSize = 13f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, 0, 0, 18)
+        })
+
+        val heroBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnKeep = TextView(this).apply {
+            text = "▶  Keep watching"
+            textSize = 15f
+            setTextColor(Color.BLACK)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#22D3EE"))
+                cornerRadius = 20f
+            }
+            setPadding(28, 16, 28, 16)
+            setOnClickListener {
+                if (last != null) launchPlayer(last.streamUrl, last.name)
+                else openBrowser(ContentType.LIVE)
+            }
+        }
+        val btnList = TextView(this).apply {
+            text = "☰  Channel list"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                setStroke(1, Color.parseColor("#475569"))
+                cornerRadius = 20f
+            }
+            setPadding(28, 16, 28, 16)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = 14 }
+            setOnClickListener { openBrowser(ContentType.LIVE) }
+        }
+        heroBtnRow.addView(btnKeep)
+        heroBtnRow.addView(btnList)
+        hero.addView(heroBtnRow)
+        root.addView(hero)
+
+        // 2x3 Grid Tiles
+        root.addView(tileRow(
+            TileData("📺", "Live TV", "${IptvRepository.liveItems.size} channels", "#1D4ED8", "#3B82F6") { openBrowser(ContentType.LIVE) },
+            TileData("🎬", "Movies", "Discover", "#DC2626", "#F97316") { openBrowser(ContentType.VOD) }
+        ))
+        root.addView(tileRow(
+            TileData("📼", "Series", "Discover", "#7C3AED", "#A855F7") { openBrowser(ContentType.SERIES) },
+            TileData("📅", "TV Guide", "What's on when", "#059669", "#10B981") { openBrowser(ContentType.LIVE) }
+        ))
+        root.addView(tileRow(
+            TileData("🔍", "Search", "Find anything", "#D97706", "#F59E0B") { openBrowser(ContentType.LIVE) },
+            TileData("⏺", "Recordings", "& downloads", "#BE185D", "#EC4899") {
+                startActivity(Intent(this, GroupPickerActivity::class.java))
+            }
+        ))
+
+        // Favourites Section
+        val favUrls = prefs.getFavourites()
+        val favItems = IptvRepository.liveItems.filter { favUrls.contains(it.streamUrl) }.take(6)
+        root.addView(sectionTitle("★ Favourites"))
+        root.addView(horizontalCards(favItems, "Tap a channel and favourite to see it here"))
+
+        // Recently Watched Section
+        val recent = prefs.getRecentItems().take(6)
+        root.addView(sectionTitle("🕒 Recently watched"))
+        root.addView(horizontalCards(recent, "Channels you open will appear here"))
+
+        // Bottom nav bar
+        root.addView(bottomNav())
+    }
+
+    private fun sectionTitle(text: String): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 20f
+        setTextColor(Color.WHITE)
+        setTypeface(null, Typeface.BOLD)
+        setPadding(0, 26, 0, 12)
+    }
+
+    private fun horizontalCards(items: List<com.juggernaut.iptv.model.MediaItemModel>, emptyHint: String): HorizontalScrollView {
+        val hScroll = HorizontalScrollView(this)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, 8)
+        }
+        if (items.isEmpty()) {
+            row.addView(TextView(this).apply {
+                text = emptyHint
+                textSize = 13f
+                setTextColor(Color.parseColor("#64748B"))
+                setPadding(8, 8, 8, 8)
+            })
+        } else {
+            items.forEach { item ->
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#111827"))
+                        setStroke(1, Color.parseColor("#334155"))
+                        cornerRadius = 20f
+                    }
+                    setPadding(20, 18, 20, 18)
+                    layoutParams = LinearLayout.LayoutParams(260, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        rightMargin = 16
+                    }
+                    setOnClickListener { launchPlayer(item.streamUrl, item.name) }
+                }
+                card.addView(TextView(this).apply {
+                    text = item.name
+                    textSize = 16f
+                    setTextColor(Color.WHITE)
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                })
+                card.addView(TextView(this).apply {
+                    text = item.category
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#22D3EE"))
+                    setPadding(0, 6, 0, 10)
+                })
+                card.addView(TextView(this).apply {
+                    text = "▶ Watch"
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                })
+                row.addView(card)
+            }
+        }
+        hScroll.addView(row)
+        return hScroll
+    }
+
+    private fun tileRow(left: TileData, right: TileData): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 16, 0, 0)
+        }
+        row.addView(buildTile(left, true))
+        row.addView(buildTile(right, false))
+        return row
+    }
+
+    private fun buildTile(tile: TileData, isLeft: Boolean): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
+                Color.parseColor(tile.colorStart), Color.parseColor(tile.colorEnd)
+            )).apply { cornerRadius = 24f }
+            setPadding(24, 22, 24, 22)
+            layoutParams = LinearLayout.LayoutParams(0, 240).apply {
+                weight = 1f
+                if (isLeft) rightMargin = 14 else leftMargin = 14
+            }
+            setOnClickListener { tile.onClick() }
+        }
+        card.addView(TextView(this).apply {
+            text = tile.icon
+            textSize = 26f
+            setTextColor(Color.WHITE)
+        })
+        card.addView(TextView(this).apply {
+            text = tile.title
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 10, 0, 4)
+        })
+        card.addView(TextView(this).apply {
+            text = tile.subtitle
+            textSize = 13f
+            setTextColor(Color.parseColor("#E2E8F0"))
+        })
+        return card
+    }
+
+    private fun bottomNav(): LinearLayout {
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0F172A"))
+                cornerRadius = 26f
+            }
+            setPadding(18, 12, 18, 12)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 28 }
+        }
+        listOf("🏠 Home", "📺 Live", "🎬 Movies", "🔍 Search", "⚙ Portal").forEachIndexed { idx, label ->
+            nav.addView(TextView(this).apply {
+                text = label
+                textSize = 14f
+                setTextColor(if (idx == 0) Color.parseColor("#22D3EE") else Color.parseColor("#94A3B8"))
+                setPadding(22, 10, 22, 10)
+                setOnClickListener {
+                    when (idx) {
+                        1 -> openBrowser(ContentType.LIVE)
+                        2 -> openBrowser(ContentType.VOD)
+                        3 -> openBrowser(ContentType.LIVE)
+                        4 -> startActivity(Intent(this@HomeActivity, LoginActivity::class.java).putExtra("EDIT_PORTAL", true))
+                    }
+                }
+            })
+        }
+        return nav
     }
 
     private fun openBrowser(type: ContentType) {
         startActivity(Intent(this, BrowserActivity::class.java).putExtra("CONTENT_TYPE", type.name))
     }
+
+    private fun launchPlayer(url: String, title: String) {
+        startActivity(Intent(this, PlayerActivity::class.java).apply {
+            putExtra("STREAM_URL", url)
+            putExtra("TITLE", title)
+        })
+    }
+
+    data class TileData(
+        val icon: String,
+        val title: String,
+        val subtitle: String,
+        val colorStart: String,
+        val colorEnd: String,
+        val onClick: () -> Unit
+    )
 }
