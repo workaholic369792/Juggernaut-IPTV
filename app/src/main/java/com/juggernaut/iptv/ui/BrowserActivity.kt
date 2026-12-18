@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
@@ -20,6 +21,8 @@ import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
 import com.juggernaut.iptv.model.ContentType
 import com.juggernaut.iptv.model.MediaItemModel
+import com.juggernaut.iptv.recording.RecordingManager
+import com.juggernaut.iptv.recording.ScheduledRecording
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -67,12 +70,11 @@ class BrowserActivity : AppCompatActivity() {
             setPadding(28, 24, 28, 16)
         }
 
-        // Inline player container
         playerContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = LinearLayout.GONE
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 380
+                ViewGroup.LayoutParams.MATCH_PARENT, 360
             ).apply { bottomMargin = 14 }
         }
         val pv = PlayerView(this).apply {
@@ -91,9 +93,9 @@ class BrowserActivity : AppCompatActivity() {
         }
         tvHeader = TextView(this).apply {
             text = if (guideMode)
-                "♠️𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ ♠️ • TV GUIDE"
+                "𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ • TV GUIDE"
             else
-                "♠️𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ ♠️ • ${contentType.name}"
+                "𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ • ${contentType.name}"
             textSize = 18f
             setTextColor(Color.parseColor("#22D3EE"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -111,10 +113,6 @@ class BrowserActivity : AppCompatActivity() {
             setPadding(26, 14, 26, 14)
             isFocusable = true
             isFocusableInTouchMode = false
-            setOnFocusChangeListener { v, hasFocus ->
-                v.animate().scaleX(if (hasFocus) 1.08f else 1f).scaleY(if (hasFocus) 1.08f else 1f).setDuration(120).start()
-                v.alpha = if (hasFocus) 1f else 0.88f
-            }
             setOnClickListener { showCategoriesModal() }
         }
         topBar.addView(tvHeader)
@@ -128,9 +126,12 @@ class BrowserActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
             ).apply { topMargin = 16 }
         }
-        mediaAdapter = MediaAdapter(mutableListOf(), guideMode) { item ->
-            playInline(item)
-        }
+        mediaAdapter = MediaAdapter(
+            mutableListOf(),
+            guideMode,
+            onClick = { item -> playInline(item) },
+            onRecord = { item -> showRecordDialog(item) }
+        )
         rvItems.adapter = mediaAdapter
         root.addView(rvItems)
         setContentView(root)
@@ -149,20 +150,55 @@ class BrowserActivity : AppCompatActivity() {
                 rawList.map { it.category.ifBlank { "General" } }.distinct().sorted()
             }
             refresh()
+        }
+    }
 
-            // If playlist has built-in EPG and not loaded yet, load in background then refresh list
-            if (contentType == ContentType.LIVE && IptvRepository.epgMap.isEmpty()) {
-                val portal = prefs.getPortal()
-                if (portal != null) {
-                    val loaded = withContext(Dispatchers.IO) {
-                        IptvRepository.reloadEpgOnly(portal)
-                    }
-                    if (loaded) {
-                        mediaAdapter.notifyDataSetChanged()
-                    }
+    private fun showRecordDialog(item: MediaItemModel) {
+        val now = System.currentTimeMillis()
+        val hourMs = 60 * 60 * 1000L
+        val currentSlotStart = (now / hourMs) * hourMs
+        val currentSlotEnd = currentSlotStart + hourMs
+        val nextSlotStart = currentSlotEnd
+        val nextSlotEnd = nextSlotStart + hourMs
+
+        val (nowShow, nextShowRaw) = IptvRepository.getNowAndNext(item.epgChannelId, item.category, item.name)
+        val nextShow = nextShowRaw.removePrefix("Next:").trim().ifBlank { "Upcoming Show" }
+
+        val options = arrayOf(
+            "⏺ Record Now (1 hour): $nowShow",
+            "📅 Schedule Upcoming (1 hour): $nextShow"
+        )
+
+        AlertDialog.Builder(this)
+            .setTitle("Record • ${item.name}")
+            .setItems(options) { _, which ->
+                val id = "rec_${System.currentTimeMillis()}"
+                if (which == 0) {
+                    val rec = ScheduledRecording(
+                        id = id,
+                        title = "${item.name} - $nowShow",
+                        streamUrl = item.streamUrl,
+                        startTimeMs = now,
+                        endTimeMs = now + hourMs,
+                        status = "RECORDING"
+                    )
+                    RecordingManager.scheduleRecording(this, rec)
+                    Toast.makeText(this, "Recording started: $nowShow", Toast.LENGTH_SHORT).show()
+                } else {
+                    val rec = ScheduledRecording(
+                        id = id,
+                        title = "${item.name} - $nextShow",
+                        streamUrl = item.streamUrl,
+                        startTimeMs = nextSlotStart,
+                        endTimeMs = nextSlotEnd,
+                        status = "SCHEDULED"
+                    )
+                    RecordingManager.scheduleRecording(this, rec)
+                    Toast.makeText(this, "Scheduled upcoming: $nextShow", Toast.LENGTH_SHORT).show()
                 }
             }
-        }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun playInline(item: MediaItemModel) {
@@ -182,8 +218,7 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun showCategoriesModal() {
-        val visibleCats = activeCategories
-        val options = (listOf("ALL") + visibleCats).toTypedArray()
+        val options = (listOf("ALL") + activeCategories).toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Categories")
             .setItems(options) { _, which ->
@@ -236,41 +271,34 @@ class BrowserActivity : AppCompatActivity() {
     class MediaAdapter(
         private val items: MutableList<MediaItemModel>,
         private val guideMode: Boolean,
-        private val onClick: (MediaItemModel) -> Unit
+        private val onClick: (MediaItemModel) -> Unit,
+        private val onRecord: (MediaItemModel) -> Unit
     ) : RecyclerView.Adapter<MediaAdapter.VH>() {
 
-        class VH(val box: LinearLayout, val title: TextView, val sub: TextView) : RecyclerView.ViewHolder(box)
+        class VH(val box: LinearLayout, val title: TextView, val sub: TextView, val btnRecord: TextView) : RecyclerView.ViewHolder(box)
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val ctx = parent.context
             val box = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor("#111827"))
                     setStroke(1, Color.parseColor("#334155"))
                     cornerRadius = 20f
                 }
-                setPadding(24, 20, 24, 20)
-                isFocusable = true
-                isFocusableInTouchMode = false
+                setPadding(22, 18, 22, 18)
                 layoutParams = ViewGroup.MarginLayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = 12 }
-                setOnFocusChangeListener { v, hasFocus ->
-                    v.animate()
-                        .scaleX(if (hasFocus) 1.04f else 1f)
-                        .scaleY(if (hasFocus) 1.04f else 1f)
-                        .setDuration(120)
-                        .start()
-                    (v.background as? GradientDrawable)?.apply {
-                        setStroke(
-                            if (hasFocus) 4 else 1,
-                            if (hasFocus) Color.parseColor("#22D3EE") else Color.parseColor("#334155")
-                        )
-                    }
-                    v.alpha = if (hasFocus) 1f else 0.9f
-                }
+                isFocusable = true
+                isFocusableInTouchMode = false
+            }
+
+            val textCol = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             val t = TextView(ctx).apply {
                 setTextColor(Color.WHITE)
@@ -281,9 +309,27 @@ class BrowserActivity : AppCompatActivity() {
                 textSize = 13f
                 setPadding(0, 6, 0, 0)
             }
-            box.addView(t)
-            box.addView(s)
-            return VH(box, t, s)
+            textCol.addView(t)
+            textCol.addView(s)
+
+            val recBtn = TextView(ctx).apply {
+                text = "⏺ Record"
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#7F1D1D"))
+                    setStroke(2, Color.parseColor("#EF4444"))
+                    cornerRadius = 16f
+                }
+                setPadding(18, 10, 18, 10)
+                isFocusable = true
+                isFocusableInTouchMode = false
+            }
+
+            box.addView(textCol)
+            box.addView(recBtn)
+            return VH(box, t, s, recBtn)
         }
 
         override fun onBindViewHolder(holder: VH, position: Int) {
@@ -300,10 +346,14 @@ class BrowserActivity : AppCompatActivity() {
                 } else {
                     "▶ $nowShow  •  $cleanNext"
                 }
+                holder.btnRecord.visibility = TextView.VISIBLE
             } else {
                 holder.sub.text = item.category
+                holder.btnRecord.visibility = TextView.GONE
             }
+
             holder.box.setOnClickListener { onClick(item) }
+            holder.btnRecord.setOnClickListener { onRecord(item) }
         }
 
         override fun getItemCount(): Int = items.size
