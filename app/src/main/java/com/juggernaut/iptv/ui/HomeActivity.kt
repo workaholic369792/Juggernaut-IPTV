@@ -303,8 +303,8 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun openTvGuide() {
-        openBrowser(ContentType.LIVE, guideMode = true)
-    }
+    startActivity(Intent(this, TvGuideActivity::class.java))
+}
 
     private fun makeTvFocusable(view: View) {
         view.isFocusable = true
