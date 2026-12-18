@@ -23,7 +23,14 @@ class PlayerActivity : AppCompatActivity() {
 
         val primaryUrl = intent.getStringExtra("STREAM_URL").orEmpty()
         val fallbacks = intent.getStringArrayListExtra("FALLBACKS").orEmpty()
-        channelTitle = intent.getStringExtra("TITLE") ?: "Live Stream"
+        val rawTitle = intent.getStringExtra("TITLE") ?: "Live Stream"
+
+        // Strip any old branding defensively
+        channelTitle = rawTitle
+            .replace("JUGGERNAUT • ", "", ignoreCase = true)
+            .replace("JUGGERNAUT", "", ignoreCase = true)
+            .trim()
+            .ifBlank { "Live Stream" }
 
         streamQueue.add(primaryUrl)
         streamQueue.addAll(fallbacks)
