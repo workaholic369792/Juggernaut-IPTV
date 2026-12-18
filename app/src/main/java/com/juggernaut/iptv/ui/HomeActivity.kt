@@ -12,6 +12,7 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
@@ -21,6 +22,9 @@ import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
 import com.juggernaut.iptv.model.ContentType
 import com.juggernaut.iptv.model.MediaItemModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -51,11 +55,16 @@ class HomeActivity : AppCompatActivity() {
         buildDashboard()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::root.isInitialized) buildDashboard()
+    }
+
     private fun buildDashboard() {
         root.removeAllViews()
         firstFocusView = null
 
-        // Replaces "Good morning" with Fancy Juggernaut Media Center
+        // Fancy brand name REPLACES "Good morning"
         root.addView(TextView(this).apply {
             text = "♠️𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ ♠️"
             textSize = 26f
@@ -69,9 +78,60 @@ class HomeActivity : AppCompatActivity() {
             text = dateStr
             textSize = 15f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 0, 0, 20)
+            setPadding(0, 0, 0, 14)
         })
 
+        // EPG Status + Refresh bar
+        val epgRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#0B3B4A"))
+                setStroke(2, Color.parseColor("#22D3EE"))
+                cornerRadius = 18f
+            }
+            setPadding(18, 12, 18, 12)
+        }
+        val epgStatusTv = TextView(this).apply {
+            text = "EPG: ${IptvRepository.epgStatusText}"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val epgBtn = TextView(this).apply {
+            text = "🔄 Refresh EPG"
+            textSize = 13f
+            setTextColor(Color.BLACK)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(16, 10, 16, 10)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#22D3EE"))
+                cornerRadius = 14f
+            }
+            isFocusable = true
+            isFocusableInTouchMode = false
+            setOnClickListener {
+                val portal = prefs.getPortal()
+                if (portal == null) {
+                    Toast.makeText(this@HomeActivity, "No portal saved", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                epgStatusTv.text = "EPG: Refreshing..."
+                lifecycleScope.launch {
+                    val (ok, msg) = withContext(Dispatchers.IO) {
+                        IptvRepository.reloadEpgOnly(portal)
+                    }
+                    epgStatusTv.text = "EPG: $msg"
+                    Toast.makeText(this@HomeActivity, msg, Toast.LENGTH_SHORT).show()
+                    if (ok) buildDashboard()
+                }
+            }
+        }
+        epgRow.addView(epgStatusTv)
+        epgRow.addView(epgBtn)
+        root.addView(epgRow)
+
+        // Hero / Last Watched OR Inline Player
         val last = prefs.getLastWatched()
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -82,6 +142,10 @@ class HomeActivity : AppCompatActivity() {
                 setStroke(1, Color.parseColor("#334155"))
             }
             setPadding(28, 24, 28, 24)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 16 }
         }
 
         if (player != null) {
@@ -101,6 +165,11 @@ class HomeActivity : AppCompatActivity() {
             playerView = pv
             hero.addView(pv)
         } else {
+            val (nowShow, nextShow) = if (last != null) {
+                IptvRepository.getNowAndNext(last.epgChannelId, last.category, last.name)
+            } else {
+                "Ready" to ""
+            }
             hero.addView(TextView(this).apply {
                 text = if (last != null) "LAST WATCHED • ${last.category}" else "READY TO STREAM"
                 textSize = 13f
@@ -111,10 +180,10 @@ class HomeActivity : AppCompatActivity() {
                 textSize = 24f
                 setTextColor(Color.WHITE)
                 setTypeface(null, Typeface.BOLD)
-                setPadding(0, 8, 0, 10)
+                setPadding(0, 8, 0, 4)
             })
             hero.addView(TextView(this).apply {
-                text = "Live TV • ${IptvRepository.liveItems.size} channels active in selected groups"
+                text = if (last != null) "Now: $nowShow  •  $nextShow" else "Live TV • ${IptvRepository.liveItems.size} channels active in selected groups"
                 textSize = 13f
                 setTextColor(Color.parseColor("#94A3B8"))
                 setPadding(0, 0, 0, 18)
@@ -183,8 +252,8 @@ class HomeActivity : AppCompatActivity() {
             TileData("🔍", "Search", "Find anything", "#D97706", "#F59E0B") {
                 openBrowser(ContentType.LIVE, guideMode = false)
             },
-            TileData("⚙", "Groups", "Change selected groups", "#BE185D", "#EC4899") {
-                startActivity(Intent(this, GroupPickerActivity::class.java))
+            TileData("⏺", "Recordings", "Scheduled & saved", "#BE185D", "#EC4899") {
+                startActivity(Intent(this, RecordingsActivity::class.java))
             }
         ))
 
