@@ -6,12 +6,14 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.juggernaut.iptv.data.IptvRepository
@@ -37,6 +39,11 @@ class BrowserActivity : AppCompatActivity() {
     private var filteredList: List<MediaItemModel> = emptyList()
     private var loadedCount = 0
     private var filterJob: Job? = null
+    private var guideMode: Boolean = false
+
+    private var player: ExoPlayer? = null
+    private var playerContainer: LinearLayout? = null
+    private var playerView: PlayerView? = null
 
     private val PAGE_SIZE = 150
 
@@ -46,6 +53,8 @@ class BrowserActivity : AppCompatActivity() {
 
         val typeName = intent.getStringExtra("CONTENT_TYPE") ?: ContentType.LIVE.name
         contentType = ContentType.valueOf(typeName)
+        guideMode = intent.getBooleanExtra("GUIDE_MODE", false)
+
         rawList = when (contentType) {
             ContentType.LIVE -> IptvRepository.liveItems
             ContentType.VOD -> IptvRepository.vodItems
@@ -58,14 +67,32 @@ class BrowserActivity : AppCompatActivity() {
             setPadding(28, 24, 28, 16)
         }
 
+        // Inline player container (hidden until channel clicked)
+        playerContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = LinearLayout.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 380
+            ).apply { bottomMargin = 14 }
+        }
+        val pv = PlayerView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        playerView = pv
+        playerContainer?.addView(pv)
+        root.addView(playerContainer)
+
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         tvHeader = TextView(this).apply {
-            text = contentType.name
-            textSize = 24f
-            setTextColor(Color.WHITE)
+            text = if (guideMode) "TV GUIDE • WHAT'S ON NOW" else contentType.name
+            textSize = 22f
+            setTextColor(Color.parseColor("#22D3EE"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val btnCats = TextView(this).apply {
@@ -96,14 +123,10 @@ class BrowserActivity : AppCompatActivity() {
             setHasFixedSize(true)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            ).apply { topMargin = 18 }
+            ).apply { topMargin = 16 }
         }
-        mediaAdapter = MediaAdapter(mutableListOf()) { item ->
-            prefs.addRecentItem(item)
-            startActivity(Intent(this, PlayerActivity::class.java).apply {
-                putExtra("STREAM_URL", item.streamUrl)
-                putExtra("TITLE", item.name)
-            })
+        mediaAdapter = MediaAdapter(mutableListOf(), guideMode) { item ->
+            playInline(item)
         }
         rvItems.adapter = mediaAdapter
         root.addView(rvItems)
@@ -124,6 +147,22 @@ class BrowserActivity : AppCompatActivity() {
             }
             refresh()
         }
+    }
+
+    private fun playInline(item: MediaItemModel) {
+        prefs.addRecentItem(item)
+        if (player == null) {
+            player = ExoPlayer.Builder(this).build()
+        }
+        playerView?.player = player
+        player?.let { exo ->
+            exo.setMediaItem(MediaItem.fromUri(item.streamUrl))
+            exo.prepare()
+            exo.playWhenReady = true
+        }
+        tvHeader.text = "▶ ${item.name}"
+        playerContainer?.visibility = LinearLayout.VISIBLE
+        rvItems.smoothScrollToPosition(0)
     }
 
     private fun showCategoriesModal() {
@@ -167,8 +206,20 @@ class BrowserActivity : AppCompatActivity() {
         loadedCount = end
     }
 
+    override fun onStop() {
+        super.onStop()
+        player?.pause()
+    }
+
+    override fun onDestroy() {
+        player?.release()
+        player = null
+        super.onDestroy()
+    }
+
     class MediaAdapter(
         private val items: MutableList<MediaItemModel>,
+        private val guideMode: Boolean,
         private val onClick: (MediaItemModel) -> Unit
     ) : RecyclerView.Adapter<MediaAdapter.VH>() {
 
@@ -197,7 +248,10 @@ class BrowserActivity : AppCompatActivity() {
                         .setDuration(120)
                         .start()
                     (v.background as? GradientDrawable)?.apply {
-                        setStroke(if (hasFocus) 4 else 1, if (hasFocus) Color.parseColor("#22D3EE") else Color.parseColor("#334155"))
+                        setStroke(
+                            if (hasFocus) 4 else 1,
+                            if (hasFocus) Color.parseColor("#22D3EE") else Color.parseColor("#334155")
+                        )
                     }
                     v.alpha = if (hasFocus) 1f else 0.9f
                 }
@@ -208,7 +262,8 @@ class BrowserActivity : AppCompatActivity() {
             }
             val s = TextView(ctx).apply {
                 setTextColor(Color.parseColor("#22D3EE"))
-                textSize = 12f
+                textSize = 13f
+                setPadding(0, 6, 0, 0)
             }
             box.addView(t)
             box.addView(s)
@@ -218,7 +273,16 @@ class BrowserActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
             holder.title.text = item.name
-            holder.sub.text = item.category
+
+            if (item.type == ContentType.LIVE) {
+                val (nowShow, nextShow) = IptvRepository.getNowAndNext(
+                    item.epgChannelId, item.category, item.name
+                )
+                val prefix = if (guideMode) "🟢 NOW: " else "[${item.category}] • "
+                holder.sub.text = "$prefix$nowShow${if (nextShow.isNotBlank()) "  •  $nextShow" else ""}"
+            } else {
+                holder.sub.text = item.category
+            }
             holder.box.setOnClickListener { onClick(item) }
         }
 
