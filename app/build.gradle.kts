@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val autoVersionCode = (System.currentTimeMillis() / 1000).toInt()
+
 android {
     namespace = "com.juggernaut.iptv"
     compileSdk = 34
@@ -11,8 +13,8 @@ android {
         applicationId = "com.juggernaut.iptv"
         minSdk = 21
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = autoVersionCode
+        versionName = "1.0.$autoVersionCode"
     }
 
     buildFeatures {
