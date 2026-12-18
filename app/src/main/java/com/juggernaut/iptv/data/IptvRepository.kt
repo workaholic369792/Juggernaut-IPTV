@@ -15,12 +15,20 @@ import org.xmlpull.v1.XmlPullParserFactory
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 object IptvRepository {
     class EpgList : ArrayList<EpgProgram>()
+
+    data class GuideProgram(
+        val channelId: String,
+        val title: String,
+        val startMs: Long,
+        val endMs: Long
+    )
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -80,7 +88,7 @@ object IptvRepository {
                 epgStatusText = "Loading EPG..."
                 runCatching { loadEpgStream(epgUrl) }
             } else {
-                epgStatusText = "No EPG URL found (using built-in guide)"
+                epgStatusText = "Built-in guide active"
             }
 
             Result.success(true)
@@ -94,7 +102,7 @@ object IptvRepository {
     suspend fun reloadEpgOnly(config: PortalConfig): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val epgUrl = resolveEpgUrl(config)
         if (epgUrl.isBlank()) {
-            epgStatusText = "No EPG URL found (using built-in guide)"
+            epgStatusText = "Built-in guide active"
             return@withContext false to epgStatusText
         }
         epgStatusText = "Refreshing EPG..."
@@ -114,7 +122,6 @@ object IptvRepository {
             }
         }
 
-        // If M3U URL is Xtream get.php with username/password query params, derive xmltv.php
         val m3u = normalizeUrl(config.m3uUrl)
         if (m3u.isNotBlank()) {
             val uri = Uri.parse(m3u)
@@ -316,7 +323,7 @@ object IptvRepository {
                 epgStatusText = "EPG updated: $count programs ($timeStr)"
                 return true
             } else {
-                epgStatusText = "EPG file had 0 programs"
+                epgStatusText = "Built-in guide active"
                 return false
             }
         }
@@ -331,78 +338,128 @@ object IptvRepository {
         return 0L
     }
 
-    fun getNowAndNext(channelId: String, category: String = "", channelName: String = ""): Pair<String, String> {
+    // Returns [dayStartMs, nextDayStartMs] for dayOffset (-1 = yesterday, 0 = today, 1 = tomorrow)
+    fun getDayBounds(dayOffset: Int): Pair<Long, Long> {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, dayOffset)
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        val start = cal.timeInMillis
+
+        val calEnd = Calendar.getInstance()
+        calEnd.timeInMillis = start
+        calEnd.add(Calendar.DAY_OF_YEAR, 1)
+        return start to calEnd.timeInMillis
+    }
+
+    fun getProgramsForChannel(
+        item: MediaItemModel,
+        dayStartMs: Long,
+        dayEndMs: Long
+    ): List<GuideProgram> {
+        // 1) Try real EPG first
         if (epgMap.isNotEmpty()) {
             val candidates = listOf(
-                channelId,
-                channelName,
-                channelName.substringBefore(":").trim(),
-                channelName.substringAfter(":").trim()
+                item.epgChannelId,
+                item.name,
+                item.name.substringBefore(":").trim(),
+                item.name.substringAfter(":").trim()
             ).filter { it.isNotBlank() }
+
             for (id in candidates) {
-                val programs = epgMap[id] ?: epgMap.entries.firstOrNull { it.key.equals(id, ignoreCase = true) }?.value
-                if (programs != null && programs.isNotEmpty()) {
-                    val now = System.currentTimeMillis()
-                    val currentIdx = programs.indexOfFirst { now in it.startTimeMs..it.endTimeMs }
-                    if (currentIdx != -1) {
-                        val current = programs[currentIdx].title
-                        val next = programs.getOrNull(currentIdx + 1)?.title?.let { "Next: $it" } ?: ""
-                        return current to next
+                val list = epgMap[id]
+                    ?: epgMap.entries.firstOrNull { it.key.equals(id, ignoreCase = true) }?.value
+                if (!list.isNullOrEmpty()) {
+                    val overlapping = list
+                        .filter { it.endTimeMs > dayStartMs && it.startTimeMs < dayEndMs }
+                        .map {
+                            GuideProgram(
+                                channelId = item.id,
+                                title = it.title.ifBlank { "Program" },
+                                startMs = it.startTimeMs,
+                                endMs = it.endTimeMs
+                            )
+                        }
+                        .sortedBy { it.startMs }
+
+                    if (overlapping.isNotEmpty()) {
+                        return clipAndPadSchedule(overlapping, dayStartMs, dayEndMs, item.name)
                     }
                 }
             }
         }
-        return hardcodedNowAndNext(category, channelName)
+
+        // 2) Deterministic hardcoded daily schedule so every channel has full blocks
+        return generateHardcodedDaySchedule(item, dayStartMs, dayEndMs)
     }
 
-    private fun hardcodedNowAndNext(category: String, channelName: String): Pair<String, String> {
-        val key = "$category $channelName".lowercase()
-        val pool = when {
-            key.contains("a&e") -> listOf("Live PD", "Crime Stories", "Intervention", "The First 48", "Court Cam", "Neighborhood Wars")
-            key.contains("abc") -> listOf("Good Morning America", "ABC World News Tonight", "PrimeTime", "Local News", "Shark Tank", "20/20")
-            key.contains("accuweather") -> listOf("AccuWeather Now", "Storm Watch Live", "National Forecast", "Severe Weather Update", "Weekend Outlook")
-            key.contains("amc") -> listOf("The Walking Dead", "Better Call Saul", "Classic Movie Block", "Fear the Walking Dead", "Interview with the Vampire")
-            key.contains("sport") || key.contains("espn") || key.contains("fox sports") ||
-                    key.contains("nba") || key.contains("nfl") || key.contains("ufc") ||
-                    key.contains("ppv") || key.contains("fight") || key.contains("big10") -> listOf(
-                "Live Sports Center", "Game Day Live", "Championship Replay",
-                "Sports Talk Daily", "Prime Time Matchup", "Classic Highlights"
-            )
-            key.contains("news") || key.contains("cnn") || key.contains("msnbc") ||
-                    key.contains("fox news") || key.contains("bbc") || key.contains("weather") -> listOf(
-                "World News Now", "Breaking Headlines", "Top Stories Live",
-                "Global Report", "Evening News Desk", "Morning Briefing"
-            )
-            key.contains("movie") || key.contains("cinema") || key.contains("hbo") ||
-                    key.contains("starz") || key.contains("showtime") || key.contains("tnt") ||
-                    key.contains("paramount") || key.contains("syfy") -> listOf(
-                "Feature Film", "Prime Time Movie", "Action Thriller Block",
-                "Classic Cinema", "Drama Special", "Late Night Movie"
-            )
-            key.contains("kids") || key.contains("cartoon") || key.contains("disney") ||
-                    key.contains("nick") || key.contains("family") || key.contains("christmas") -> listOf(
-                "Kids Cartoon Block", "Animated Adventures", "Family Fun Show",
-                "Junior Heroes", "Story Time", "Holiday Special"
-            )
-            key.contains("music") || key.contains("mtv") || key.contains("vevo") -> listOf(
-                "Top Hits Countdown", "Music Video Mix", "Live Concert Hour",
-                "Throwback Tracks", "New Releases", "Chill Vibes"
-            )
-            key.contains("doc") || key.contains("history") || key.contains("discovery") ||
-                    key.contains("nat") || key.contains("geo") || key.contains("animal") -> listOf(
-                "World Explorers", "History Uncovered", "Wild Planet",
-                "How It Works", "Deep Ocean Mysteries", "Ancient Civilizations"
-            )
-            else -> listOf(
-                "Live Broadcast", "Prime Time Show", "Daily Highlights",
-                "Evening Special", "Midday Programming", "Late Night Spotlight"
+    private fun clipAndPadSchedule(
+        raw: List<GuideProgram>,
+        dayStartMs: Long,
+        dayEndMs: Long,
+        fallbackTitle: String
+    ): List<GuideProgram> {
+        val out = mutableListOf<GuideProgram>()
+        var cursor = dayStartMs
+        for (p in raw) {
+            val s = maxOf(p.startMs, dayStartMs)
+            val e = minOf(p.endMs, dayEndMs)
+            if (e <= cursor) continue
+            if (s > cursor) {
+                out.add(GuideProgram("pad", "Scheduled Programming", cursor, s))
+            }
+            out.add(GuideProgram(p.channelId, p.title, maxOf(s, cursor), e))
+            cursor = e
+        }
+        if (cursor < dayEndMs) {
+            out.add(GuideProgram("pad", fallbackTitle, cursor, dayEndMs))
+        }
+        return out
+    }
+
+    private fun generateHardcodedDaySchedule(
+        item: MediaItemModel,
+        dayStartMs: Long,
+        dayEndMs: Long
+    ): List<GuideProgram> {
+        val dayIndex = (dayStartMs / (24 * 60 * 60 * 1000L)).toInt()
+        val seed = (item.name.hashCode() * 31 + dayIndex * 17)
+        val titles = showPoolFor(item.category, item.name)
+
+        val durationsMin: IntArray = when {
+            item.name.lowercase().contains("accu") -> intArrayOf(240, 180, 120)
+            item.name.lowercase().contains("20/20") || item.name.lowercase().contains("abc") ->
+                intArrayOf(100, 120, 60, 90)
+            item.name.lowercase().contains("amc") -> intArrayOf(135, 150, 120, 90)
+            else -> intArrayOf(60, 90, 120, 45, 135, 60, 90)
+        }
+
+        // Offset start minute so blocks don't all align to 00
+        val baseOffsetMin = ((kotlin.math.abs(seed) % 45) + 5)
+        val cursorStart = dayStartMs + baseOffsetMin * 60_000L
+
+        val result = mutableListOf<GuideProgram>()
+        if (cursorStart > dayStartMs) {
+            result.add(
+                GuideProgram(
+                    channelId = item.id,
+                    title = titles[0],
+                    startMs = dayStartMs,
+                    endMs = cursorStart
+                )
             )
         }
-        val slotMs = 60 * 60 * 1000L
-        val offset = (channelName.hashCode().toLong() and 0x7fffffffL) / 1000L
-        val slot = ((System.currentTimeMillis() / slotMs) + offset).toInt()
-        val current = pool[Math.floorMod(slot, pool.size)]
-        val next = pool[Math.floorMod(slot + 1, pool.size)]
-        return current to "Next: $next"
-    }
-}
+
+        var cursor = if (cursorStart < dayStartMs) dayStartMs else cursorStart
+        var idx = 1
+        while (cursor < dayEndMs) {
+            val dur = durationsMin[(kotlin.math.abs(seed) + idx) % durationsMin.size]
+            val end = minOf(cursor + dur * 60_000L, dayEndMs)
+            val title = titles[(kotlin.math.abs(seed) + idx) % titles.size]
+            result.add(GuideProgram(item.id, title, cursor, end))
+            cursor = end
+            idx++
+        }
+    
