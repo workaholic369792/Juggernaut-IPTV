@@ -9,12 +9,8 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
 import java.io.BufferedReader
 import java.io.InputStreamReader
-import java.text.SimpleDateFormat
-import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 object IptvRepository {
@@ -31,6 +27,9 @@ object IptvRepository {
     var seriesItems: List<MediaItemModel> = emptyList()
     var epgMap: Map<String, EpgList> = emptyMap()
 
+    // Safety cap so app never OOMs on gigantic M3U/Xtream playlists
+    private const val MAX_ITEMS = 20000
+
     suspend fun loadAllContent(config: PortalConfig): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
             if (config.mode == "XTREAM") {
@@ -46,8 +45,6 @@ object IptvRepository {
                 if (liveItems.isEmpty() && vodItems.isEmpty() && seriesItems.isEmpty()) {
                     return@withContext Result.failure(Exception("No channels found. Check your Xtream login."))
                 }
-
-                // EPG disabled during initial load to prevent OutOfMemory crash
                 epgMap = emptyMap()
             } else {
                 val m3u = normalizeUrl(config.m3uUrl)
@@ -61,8 +58,6 @@ object IptvRepository {
                 liveItems = parsed.filter { it.type == ContentType.LIVE }
                 vodItems = parsed.filter { it.type == ContentType.VOD }
                 seriesItems = parsed.filter { it.type == ContentType.SERIES }
-
-                // EPG disabled during initial load to prevent OutOfMemory crash
                 epgMap = emptyMap()
             }
             Result.success(true)
@@ -85,9 +80,10 @@ object IptvRepository {
             if (!body.trimStart().startsWith("[")) return emptyList()
 
             val arr = JSONArray(body)
-            val rawList = ArrayList<MediaItemModel>(arr.length())
+            val maxToRead = minOf(arr.length(), MAX_ITEMS)
+            val rawList = ArrayList<MediaItemModel>(maxToRead)
 
-            for (i in 0 until arr.length()) {
+            for (i in 0 until maxToRead) {
                 val obj = arr.getJSONObject(i)
                 val name = obj.optString("name", "Unknown")
                 val cat = obj.optString("category_name", obj.optString("category_id", "General"))
@@ -129,6 +125,7 @@ object IptvRepository {
 
             BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
                 for (line in lines) {
+                    if (items.size >= MAX_ITEMS) break
                     val trimmed = line.trim()
                     if (trimmed.startsWith("#EXTINF:")) {
                         currentName = trimmed.substringAfterLast(",").trim().ifBlank { "Channel" }
@@ -170,9 +167,7 @@ object IptvRepository {
     }
 
     private fun mergeFailoverVariants(list: List<MediaItemModel>): List<MediaItemModel> {
-        // Prevent OutOfMemory on massive playlists
-        if (list.size > 15000) return list
-
+        if (list.size > 5000) return list
         val grouped = LinkedHashMap<String, MutableList<MediaItemModel>>()
         val tagRegex = Regex("""\b(4K|UHD|FHD|HD|SD|HEVC|H265|BACKUP)\b""", RegexOption.IGNORE_CASE)
         val cleanRegex = Regex("""[^A-Za-z0-9]""")
@@ -182,19 +177,12 @@ object IptvRepository {
                 grouped[item.id] = mutableListOf(item)
                 continue
             }
-            val cleanKey = item.name
-                .replace(tagRegex, "")
-                .replace(cleanRegex, "")
-                .lowercase()
+            val cleanKey = item.name.replace(tagRegex, "").replace(cleanRegex, "").lowercase()
             grouped.getOrPut(cleanKey.ifBlank { item.name }) { mutableListOf() }.add(item)
         }
         return grouped.values.map { variants ->
             val primary = variants.first()
-            if (variants.size > 1) {
-                primary.copy(fallbackUrls = variants.drop(1).map { it.streamUrl })
-            } else {
-                primary
-            }
+            if (variants.size > 1) primary.copy(fallbackUrls = variants.drop(1).map { it.streamUrl }) else primary
         }
     }
 
@@ -204,8 +192,6 @@ object IptvRepository {
         val now = System.currentTimeMillis()
         val currentIdx = programs.indexOfFirst { now in it.startTimeMs..it.endTimeMs }
         if (currentIdx == -1) return "Live Broadcast" to ""
-        val current = programs[currentIdx].title
-        val next = programs.getOrNull(currentIdx + 1)?.title?.let { "Next: $it" } ?: ""
-        return current to next
+        return programs[currentIdx].title to (programs.getOrNull(currentIdx + 1)?.title?.let { "Next: $it" } ?: "")
     }
 }
