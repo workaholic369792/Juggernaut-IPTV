@@ -35,6 +35,7 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var mediaAdapter: MediaAdapter
     private lateinit var rvItems: RecyclerView
     private lateinit var tvHeader: TextView
+    private lateinit var tvEpgStatus: TextView
 
     private var rawList: List<MediaItemModel> = emptyList()
     private var activeCategories: List<String> = emptyList()
@@ -74,8 +75,8 @@ class BrowserActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             visibility = LinearLayout.GONE
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 360
-            ).apply { bottomMargin = 14 }
+                ViewGroup.LayoutParams.MATCH_PARENT, 340
+            ).apply { bottomMargin = 12 }
         }
         val pv = PlayerView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -92,11 +93,8 @@ class BrowserActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         tvHeader = TextView(this).apply {
-            text = if (guideMode)
-                "𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ • TV GUIDE"
-            else
-                "𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ • ${contentType.name}"
-            textSize = 18f
+            text = if (guideMode) "TV GUIDE" else contentType.name
+            textSize = 22f
             setTextColor(Color.parseColor("#22D3EE"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -119,12 +117,55 @@ class BrowserActivity : AppCompatActivity() {
         topBar.addView(btnCats)
         root.addView(topBar)
 
+        // EPG status row in Browser/Guide
+        val epgBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 8, 0, 4)
+        }
+        tvEpgStatus = TextView(this).apply {
+            text = IptvRepository.epgStatusText
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnRefreshEpg = TextView(this).apply {
+            text = "🔄 Refresh EPG"
+            textSize = 12f
+            setTextColor(Color.parseColor("#22D3EE"))
+            setPadding(12, 6, 12, 6)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E293B"))
+                setStroke(1, Color.parseColor("#22D3EE"))
+                cornerRadius = 12f
+            }
+            isFocusable = true
+            isFocusableInTouchMode = false
+            setOnClickListener {
+                val portal = prefs.getPortal() ?: return@setOnClickListener
+                tvEpgStatus.text = "Refreshing EPG..."
+                lifecycleScope.launch {
+                    val (ok, msg) = withContext(Dispatchers.IO) {
+                        IptvRepository.reloadEpgOnly(portal)
+                    }
+                    tvEpgStatus.text = msg
+                    if (ok) {
+                        mediaAdapter.notifyDataSetChanged()
+                        Toast.makeText(this@BrowserActivity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+        epgBar.addView(tvEpgStatus)
+        epgBar.addView(btnRefreshEpg)
+        root.addView(epgBar)
+
         rvItems = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@BrowserActivity)
             setHasFixedSize(true)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            ).apply { topMargin = 16 }
+            ).apply { topMargin = 8 }
         }
         mediaAdapter = MediaAdapter(
             mutableListOf(),
@@ -212,7 +253,7 @@ class BrowserActivity : AppCompatActivity() {
             exo.prepare()
             exo.playWhenReady = true
         }
-        tvHeader.text = "▶ ${item.name}"
+        tvHeader.text = item.name
         playerContainer?.visibility = LinearLayout.VISIBLE
         rvItems.smoothScrollToPosition(0)
     }
