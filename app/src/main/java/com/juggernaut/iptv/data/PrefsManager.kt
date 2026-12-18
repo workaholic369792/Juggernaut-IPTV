@@ -46,4 +46,12 @@ class PrefsManager(context: Context) {
     fun setHiddenCategories(typeKey: String, hidden: Set<String>) {
         prefs.edit().putStringSet("hidden_cats_$typeKey", hidden).apply()
     }
+
+    fun getHiddenChannels(typeKey: String): Set<String> {
+        return prefs.getStringSet("hidden_channels_$typeKey", emptySet()) ?: emptySet()
+    }
+
+    fun setHiddenChannels(typeKey: String, hidden: Set<String>) {
+        prefs.edit().putStringSet("hidden_channels_$typeKey", hidden).apply()
+    }
 }
