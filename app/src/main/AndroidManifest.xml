@@ -57,6 +57,11 @@
             android:screenOrientation="sensorLandscape" />
 
         <activity
+            android:name=".ui.TvGuideActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape" />
+
+        <activity
             android:name=".ui.RecordingsActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape" />
@@ -76,5 +81,6 @@
         <receiver
             android:name=".recording.RecordingAlarmReceiver"
             android:exported="false" />
+
     </application>
 </manifest>
