@@ -3,8 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val autoVersionCode = (System.currentTimeMillis() / 1000).toInt()
-
 android {
     namespace = "com.juggernaut.iptv"
     compileSdk = 34
@@ -13,8 +11,8 @@ android {
         applicationId = "com.juggernaut.iptv"
         minSdk = 21
         targetSdk = 34
-        versionCode = autoVersionCode
-        versionName = "1.0.$autoVersionCode"
+        versionCode = 102
+        versionName = "1.0.102"
     }
 
     buildFeatures {
@@ -38,17 +36,13 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
 
-    // Media3 ExoPlayer (Live TV, VOD, Series, Auto-Reconnect)
     val media3Version = "1.4.1"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
 
-    // Networking, JSON & Coroutines
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-
-    // QR Code Generation for Phone Companion Input
     implementation("com.google.zxing:core:3.5.3")
 }
