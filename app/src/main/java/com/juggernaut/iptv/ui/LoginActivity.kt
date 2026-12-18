@@ -1,4 +1,3 @@
-```kotlin
 package com.juggernaut.iptv.ui
 
 import android.content.Intent
