@@ -21,7 +21,7 @@
         android:largeHeap="true"
         android:banner="@drawable/tv_banner"
         android:icon="@drawable/ic_juggernaut_logo"
-        android:label="Juggernaut"
+        android:label="♠️𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ ♠️""
         android:supportsRtl="true"
         android:theme="@style/Theme.Juggernaut"
         android:usesCleartextTraffic="true">
