@@ -2,22 +2,19 @@ package com.juggernaut.iptv.ui
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
+import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.juggernaut.iptv.R
 import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
-import com.juggernaut.iptv.databinding.ActivityBrowserBinding
 import com.juggernaut.iptv.model.ContentType
 import com.juggernaut.iptv.model.MediaItemModel
 import kotlinx.coroutines.Dispatchers
@@ -27,120 +24,133 @@ import kotlinx.coroutines.withContext
 
 class BrowserActivity : AppCompatActivity() {
 
-    private lateinit var binding: ActivityBrowserBinding
     private lateinit var prefs: PrefsManager
     private lateinit var contentType: ContentType
+    private lateinit var mediaAdapter: MediaAdapter
+    private lateinit var rvItems: RecyclerView
+    private lateinit var tvHeader: TextView
 
     private var rawList: List<MediaItemModel> = emptyList()
-    private var allCategories: List<String> = emptyList()
+    private var activeCategories: List<String> = emptyList()
     private var selectedCategory: String = "ALL"
-
-    private lateinit var categoryAdapter: CategoryAdapter
-    private lateinit var mediaAdapter: MediaAdapter
+    private var filteredList: List<MediaItemModel> = emptyList()
+    private var loadedCount = 0
     private var filterJob: Job? = null
 
-    private val PAGE_SIZE = 300
-    private var loadedCount = 0
-    private var currentFiltered: List<MediaItemModel> = emptyList()
+    private val PAGE_SIZE = 150
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityBrowserBinding.inflate(layoutInflater)
-        setContentView(binding.root)
         prefs = PrefsManager(this)
 
         val typeName = intent.getStringExtra("CONTENT_TYPE") ?: ContentType.LIVE.name
         contentType = ContentType.valueOf(typeName)
-
-        binding.tvSectionTitle.text = "JUGGERNAUT • ${contentType.name}"
         rawList = when (contentType) {
             ContentType.LIVE -> IptvRepository.liveItems
             ContentType.VOD -> IptvRepository.vodItems
             ContentType.SERIES -> IptvRepository.seriesItems
         }
 
-        binding.rvCategories.setHasFixedSize(true)
-        binding.rvItems.setHasFixedSize(true)
-
-        binding.rvCategories.layoutManager = LinearLayoutManager(this)
-        categoryAdapter = CategoryAdapter(emptyList(), selectedCategory) { chosen ->
-            selectedCategory = chosen
-            refreshFilteredContent()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#090B10"))
+            setPadding(28, 24, 28, 16)
         }
-        binding.rvCategories.adapter = categoryAdapter
 
-        val lm = LinearLayoutManager(this)
-        binding.rvItems.layoutManager = lm
-        mediaAdapter = MediaAdapter(
-            mutableListOf(),
-            onClick = { item ->
-                val i = Intent(this, PlayerActivity::class.java).apply {
-                    putExtra("STREAM_URL", item.streamUrl)
-                    putExtra("TITLE", item.name)
-                    putStringArrayListExtra("FALLBACKS", ArrayList(item.fallbackUrls))
-                }
-                startActivity(i)
-            },
-            onLongClick = { item -> showHideChannelDialog(item) }
-        )
-        binding.rvItems.adapter = mediaAdapter
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        tvHeader = TextView(this).apply {
+            text = "LIVE TV"
+            textSize = 24f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnCats = TextView(this).apply {
+            text = "☰ Categories"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#4C1D95"))
+                setStroke(2, Color.parseColor("#A855F7"))
+                cornerRadius = 20f
+            }
+            setPadding(26, 14, 26, 14)
+            setOnClickListener { showCategoriesModal() }
+        }
+        topBar.addView(tvHeader)
+        topBar.addView(btnCats)
+        root.addView(topBar)
 
-        // Infinite scroll / load more
-        binding.rvItems.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+        rvItems = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@BrowserActivity)
+            setHasFixedSize(true)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+            ).apply { topMargin = 18 }
+        }
+        mediaAdapter = MediaAdapter(mutableListOf()) { item ->
+            prefs.addRecentItem(item)
+            startActivity(Intent(this, PlayerActivity::class.java).apply {
+                putExtra("STREAM_URL", item.streamUrl)
+                putExtra("TITLE", item.name)
+            })
+        }
+        rvItems.adapter = mediaAdapter
+        root.addView(rvItems)
+        setContentView(root)
+
+        rvItems.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                if (dy <= 0) return
-                val lastVisible = lm.findLastVisibleItemPosition()
-                if (lastVisible >= loadedCount - 20 && loadedCount < currentFiltered.size) {
-                    loadNextPage()
+                if (dy > 0 && loadedCount < filteredList.size) {
+                    val lm = rvItems.layoutManager as LinearLayoutManager
+                    if (lm.findLastVisibleItemPosition() >= loadedCount - 15) loadNextPage()
                 }
             }
-        })
-
-        binding.btnManageGroups.setOnClickListener { showManageGroupsDialog() }
-
-        binding.etSearch.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) { refreshFilteredContent() }
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
 
         lifecycleScope.launch {
-            allCategories = withContext(Dispatchers.Default) {
+            activeCategories = withContext(Dispatchers.Default) {
                 rawList.map { it.category.ifBlank { "General" } }.distinct().sorted()
             }
-            val hiddenCats = prefs.getHiddenCategories(contentType.name)
-            val firstVisible = allCategories.firstOrNull { !hiddenCats.contains(it) } ?: "ALL"
-            selectedCategory = firstVisible
-            refreshFilteredContent()
+            refresh()
         }
     }
 
-    private fun refreshFilteredContent() {
-        filterJob?.cancel()
-
-        val hiddenCats = prefs.getHiddenCategories(contentType.name)
-        val hiddenChannels = prefs.getHiddenChannels(contentType.name)
-        val visibleCats = listOf("ALL") + allCategories.filterNot { hiddenCats.contains(it) }
-
-        if (!visibleCats.contains(selectedCategory)) {
-            selectedCategory = if (visibleCats.size > 1) visibleCats[1] else "ALL"
+    private fun showCategoriesModal() {
+        val hidden = prefs.getHiddenChannels()
+        val visibleCats = activeCategories.filter { cat ->
+            rawList.any { it.category.ifBlank { "General" } == cat && !hidden.contains(it.streamUrl) }
         }
-        categoryAdapter.update(visibleCats, selectedCategory)
+        val options = (listOf("ALL") + visibleCats).toTypedArray()
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Categories")
+            .setItems(options) { _, which ->
+                selectedCategory = options[which]
+                refresh()
+            }
+            .setNeutralButton("Reset Groups") { _, _ ->
+                startActivity(Intent(this, GroupPickerActivity::class.java))
+                finish()
+            }
+            .setNegativeButton("Close", null)
+        builder.show()
+    }
 
-        val query = binding.etSearch.text?.toString()?.trim()?.lowercase().orEmpty()
-        val catToFilter = selectedCategory
-
+    private fun refresh() {
+        filterJob?.cancel()
+        val q = ""
+        val cat = selectedCategory
         filterJob = lifecycleScope.launch {
-            val filtered = withContext(Dispatchers.Default) {
-                val base = if (catToFilter == "ALL") rawList else rawList.filter { it.category.ifBlank { "General" } == catToFilter }
-                base.filter { item ->
-                    val cat = item.category.ifBlank { "General" }
-                    !hiddenCats.contains(cat) &&
-                            !hiddenChannels.contains(item.streamUrl) &&
-                            (query.isEmpty() || item.name.lowercase().contains(query))
+            val list = withContext(Dispatchers.Default) {
+                rawList.filter { item ->
+                    val itemCat = item.category.ifBlank { "General" }
+                    (cat == "ALL" || itemCat == cat)
                 }
             }
-            currentFiltered = filtered
+            filteredList = list
             loadedCount = 0
             mediaAdapter.clear()
             loadNextPage()
@@ -148,113 +158,65 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun loadNextPage() {
-        if (loadedCount >= currentFiltered.size) return
-        val end = minOf(loadedCount + PAGE_SIZE, currentFiltered.size)
-        val page = currentFiltered.subList(loadedCount, end)
+        if (loadedCount >= filteredList.size) return
+        val end = minOf(loadedCount + PAGE_SIZE, filteredList.size)
+        mediaAdapter.append(filteredList.subList(loadedCount, end))
         loadedCount = end
-        mediaAdapter.append(page)
-    }
-
-    private fun showHideChannelDialog(item: MediaItemModel) {
-        val hidden = prefs.getHiddenChannels(contentType.name).toMutableSet()
-        val isHidden = hidden.contains(item.streamUrl)
-        AlertDialog.Builder(this)
-            .setTitle(item.name)
-            .setMessage("Category: ${item.category}")
-            .setPositiveButton(if (isHidden) "SHOW CHANNEL" else "HIDE CHANNEL") { _, _ ->
-                if (isHidden) { hidden.remove(item.streamUrl); Toast.makeText(this, "Channel restored", Toast.LENGTH_SHORT).show() }
-                else { hidden.add(item.streamUrl); Toast.makeText(this, "Channel hidden", Toast.LENGTH_SHORT).show() }
-                prefs.setHiddenChannels(contentType.name, hidden)
-                refreshFilteredContent()
-            }
-            .setNeutralButton("SHOW ALL HIDDEN") { _, _ ->
-                prefs.setHiddenChannels(contentType.name, emptySet())
-                refreshFilteredContent()
-            }
-            .setNegativeButton("CANCEL", null)
-            .show()
-    }
-
-    private fun showManageGroupsDialog() {
-        if (allCategories.isEmpty()) return
-        val hidden = prefs.getHiddenCategories(contentType.name).toMutableSet()
-        val labels = allCategories.toTypedArray()
-        val checkedStates = BooleanArray(labels.size) { idx -> !hidden.contains(labels[idx]) }
-
-        AlertDialog.Builder(this)
-            .setTitle("Visible Countries & Groups (Uncheck to Hide)")
-            .setMultiChoiceItems(labels, checkedStates) { _, which, isChecked ->
-                if (isChecked) hidden.remove(labels[which]) else hidden.add(labels[which])
-            }
-            .setPositiveButton("SAVE") { _, _ -> prefs.setHiddenCategories(contentType.name, hidden); refreshFilteredContent() }
-            .setNeutralButton("SHOW ALL") { _, _ -> prefs.setHiddenCategories(contentType.name, emptySet()); refreshFilteredContent() }
-            .setNegativeButton("CANCEL", null)
-            .show()
-    }
-
-    class CategoryAdapter(
-        private var categories: List<String>,
-        private var active: String,
-        private val onSelect: (String) -> Unit
-    ) : RecyclerView.Adapter<CategoryAdapter.CatVH>() {
-        class CatVH(val tv: TextView) : RecyclerView.ViewHolder(tv)
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): CatVH {
-            val ctx = parent.context
-            val tv = TextView(ctx).apply {
-                background = ContextCompat.getDrawable(ctx, R.drawable.bg_glass_card)
-                setPadding(22, 18, 22, 18)
-                textSize = 14f
-                isFocusable = true
-                isClickable = true
-                layoutParams = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 8 }
-            }
-            return CatVH(tv)
-        }
-        override fun onBindViewHolder(holder: CatVH, position: Int) {
-            val cat = categories[position]
-            holder.tv.text = cat
-            holder.tv.setTextColor(ContextCompat.getColor(holder.tv.context, if (cat == active) R.color.neon_cyan else R.color.text_primary))
-            holder.tv.setOnClickListener { onSelect(cat) }
-        }
-        override fun getItemCount() = categories.size
-        fun update(newCats: List<String>, newActive: String) { categories = newCats; active = newActive; notifyDataSetChanged() }
     }
 
     class MediaAdapter(
-        private var items: MutableList<MediaItemModel>,
-        private val onClick: (MediaItemModel) -> Unit,
-        private val onLongClick: (MediaItemModel) -> Unit
+        private val items: MutableList<MediaItemModel>,
+        private val onClick: (MediaItemModel) -> Unit
     ) : RecyclerView.Adapter<MediaAdapter.VH>() {
-        class VH(val container: LinearLayout, val title: TextView, val sub: TextView) : RecyclerView.ViewHolder(container)
+
+        class VH(val box: LinearLayout, val title: TextView, val sub: TextView) : RecyclerView.ViewHolder(box)
+
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val ctx = parent.context
             val box = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                background = ContextCompat.getDrawable(ctx, R.drawable.bg_glass_card)
-                setPadding(24, 18, 24, 18)
-                isFocusable = true
-                isClickable = true
-                layoutParams = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = 10 }
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#111827"))
+                    setStroke(1, Color.parseColor("#334155"))
+                    cornerRadius = 20f
+                }
+                setPadding(24, 20, 24, 20)
+                layoutParams = ViewGroup.MarginLayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 12 }
             }
-            val t = TextView(ctx).apply { setTextColor(ContextCompat.getColor(ctx, R.color.text_primary)); textSize = 16f }
-            val s = TextView(ctx).apply { setTextColor(ContextCompat.getColor(ctx, R.color.neon_cyan)); textSize = 12f }
-            box.addView(t); box.addView(s)
+            val t = TextView(ctx).apply {
+                setTextColor(Color.WHITE)
+                textSize = 16f
+            }
+            val s = TextView(ctx).apply {
+                setTextColor(Color.parseColor("#22D3EE"))
+                textSize = 12f
+            }
+            box.addView(t)
+            box.addView(s)
             return VH(box, t, s)
         }
+
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
             holder.title.text = item.name
-            val backupTag = if (item.type == ContentType.LIVE && item.fallbackUrls.isNotEmpty()) " • ${item.fallbackUrls.size + 1} Feeds" else ""
-            holder.sub.text = "[${item.category}]$backupTag"
-            holder.container.setOnClickListener { onClick(item) }
-            holder.container.setOnLongClickListener { onLongClick(item); true }
+            holder.sub.text = item.category
+            holder.box.setOnClickListener { onClick(item) }
         }
-        override fun getItemCount() = items.size
-        fun clear() { items.clear(); notifyDataSetChanged() }
-        fun append(newItems: List<MediaItemModel>) {
+
+        override fun getItemCount(): Int = items.size
+
+        fun clear() {
+            items.clear()
+            notifyDataSetChanged()
+        }
+
+        fun append(more: List<MediaItemModel>) {
             val start = items.size
-            items.addAll(newItems)
-            notifyItemRangeInserted(start, newItems.size)
+            items.addAll(more)
+            notifyItemRangeInserted(start, more.size)
         }
     }
 }
