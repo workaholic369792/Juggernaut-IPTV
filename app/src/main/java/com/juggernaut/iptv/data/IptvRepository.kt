@@ -27,7 +27,7 @@
                         }
                         items.add(
                             MediaItemModel(
-                                id = items.size.toString(),
+                                    var epgMap: Map<String, EpgList> = emptyMap()
                                 name = currentName,
                                 category = currentGroup,
                                 streamUrl = trimmed,
