@@ -14,6 +14,7 @@ class PlayerActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
     private val streamQueue = mutableListOf<String>()
     private var currentIndex = 0
+    private var channelTitle = "Live Stream"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,12 +23,12 @@ class PlayerActivity : AppCompatActivity() {
 
         val primaryUrl = intent.getStringExtra("STREAM_URL").orEmpty()
         val fallbacks = intent.getStringArrayListExtra("FALLBACKS").orEmpty()
-        val title = intent.getStringExtra("TITLE") ?: "Live Stream"
+        channelTitle = intent.getStringExtra("TITLE") ?: "Live Stream"
 
         streamQueue.add(primaryUrl)
         streamQueue.addAll(fallbacks)
 
-        binding.tvOverlayInfo.text = "𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ • $title"
+        binding.tvOverlayInfo.text = channelTitle
         startPlayback()
     }
 
@@ -45,7 +46,7 @@ class PlayerActivity : AppCompatActivity() {
                         binding.tvOverlayInfo.text = "Switching to backup feed #${currentIndex + 1}..."
                         startPlayback()
                     } else {
-                        binding.tvOverlayInfo.text = "Reconnecting stream..."
+                        binding.tvOverlayInfo.text = "Reconnecting $channelTitle..."
                         exo.prepare()
                         exo.playWhenReady = true
                     }
