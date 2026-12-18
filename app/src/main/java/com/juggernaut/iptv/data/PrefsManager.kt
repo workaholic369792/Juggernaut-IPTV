@@ -38,4 +38,12 @@ class PrefsManager(context: Context) {
     }
 
     fun getWallpaperIndex(): Int = prefs.getInt("wallpaper_idx", 0)
+
+    fun getHiddenCategories(typeKey: String): Set<String> {
+        return prefs.getStringSet("hidden_cats_$typeKey", emptySet()) ?: emptySet()
+    }
+
+    fun setHiddenCategories(typeKey: String, hidden: Set<String>) {
+        prefs.edit().putStringSet("hidden_cats_$typeKey", hidden).apply()
+    }
 }
