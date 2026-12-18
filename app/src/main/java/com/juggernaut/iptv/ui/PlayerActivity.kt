@@ -28,6 +28,7 @@ class PlayerActivity : AppCompatActivity() {
         streamQueue.add(primaryUrl)
         streamQueue.addAll(fallbacks)
 
+        // No "JUGGERNAUT" prefix here — only the channel name
         binding.tvOverlayInfo.text = channelTitle
         startPlayback()
     }
