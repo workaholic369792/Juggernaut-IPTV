@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Juggernaut"
+rootProject.name = "JuggernautMediaCenter"
 include(":app")
