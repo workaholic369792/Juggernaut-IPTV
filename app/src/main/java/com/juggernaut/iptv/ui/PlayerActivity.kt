@@ -28,7 +28,7 @@ class PlayerActivity : AppCompatActivity() {
         streamQueue.add(primaryUrl)
         streamQueue.addAll(fallbacks)
 
-        // No "JUGGERNAUT" prefix here — only the channel name
+        // Only the channel name — no Juggernaut branding
         binding.tvOverlayInfo.text = channelTitle
         startPlayback()
     }
