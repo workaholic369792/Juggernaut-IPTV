@@ -21,6 +21,7 @@ import com.juggernaut.iptv.databinding.ActivityBrowserBinding
 import com.juggernaut.iptv.model.ContentType
 import com.juggernaut.iptv.model.MediaItemModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -36,6 +37,7 @@ class BrowserActivity : AppCompatActivity() {
 
     private lateinit var categoryAdapter: CategoryAdapter
     private lateinit var mediaAdapter: MediaAdapter
+    private var filterJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,6 +54,10 @@ class BrowserActivity : AppCompatActivity() {
             ContentType.VOD -> IptvRepository.vodItems
             ContentType.SERIES -> IptvRepository.seriesItems
         }
+
+        // Important: fixed size prevents RecyclerView measurement crashes on huge lists
+        binding.rvCategories.setHasFixedSize(true)
+        binding.rvItems.setHasFixedSize(true)
 
         binding.rvCategories.layoutManager = LinearLayoutManager(this)
         categoryAdapter = CategoryAdapter(emptyList(), selectedCategory) { chosen ->
@@ -85,36 +91,49 @@ class BrowserActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
 
-        // Build categories and initial filter off the main thread
+        // Build categories off main thread, then select first visible category (not ALL)
         lifecycleScope.launch {
             allCategories = withContext(Dispatchers.Default) {
-                rawList.map { it.category.ifBlank { "General " } }.distinct().sorted()
+                rawList.map { it.category.ifBlank { "General" } }.distinct().sorted()
             }
+
+            val hiddenCats = prefs.getHiddenCategories(contentType.name)
+            val firstVisible = allCategories.firstOrNull { !hiddenCats.contains(it) } ?: "ALL"
+            selectedCategory = firstVisible
+
             refreshFilteredContent()
         }
     }
 
     private fun refreshFilteredContent() {
+        filterJob?.cancel()
+
         val hiddenCats = prefs.getHiddenCategories(contentType.name)
         val hiddenChannels = prefs.getHiddenChannels(contentType.name)
-
         val visibleCats = listOf("ALL") + allCategories.filterNot { hiddenCats.contains(it) }
+
         if (!visibleCats.contains(selectedCategory)) {
-            selectedCategory = "ALL"
+            selectedCategory = if (visibleCats.size > 1) visibleCats[1] else "ALL"
         }
         categoryAdapter.update(visibleCats, selectedCategory)
 
         val query = binding.etSearch.text?.toString()?.trim()?.lowercase().orEmpty()
+        val catToFilter = selectedCategory
 
-        lifecycleScope.launch {
+        filterJob = lifecycleScope.launch {
             val filtered = withContext(Dispatchers.Default) {
-                rawList.filter { item ->
+                val base = if (catToFilter == "ALL") {
+                    rawList
+                } else {
+                    rawList.filter { it.category.ifBlank { "General" } == catToFilter }
+                }
+
+                base.filter { item ->
                     val cat = item.category.ifBlank { "General" }
                     val notHiddenCat = !hiddenCats.contains(cat)
                     val notHiddenChannel = !hiddenChannels.contains(item.streamUrl)
-                    val matchesCat = selectedCategory == "ALL" || cat == selectedCategory
                     val matchesQuery = query.isEmpty() || item.name.lowercase().contains(query)
-                    notHiddenCat && notHiddenChannel && matchesCat && matchesQuery
+                    notHiddenCat && notHiddenChannel && matchesQuery
                 }
             }
             mediaAdapter.updateList(filtered)
@@ -256,8 +275,6 @@ class BrowserActivity : AppCompatActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val item = items[position]
             holder.title.text = item.name
-            
-            // Simplified subtitle so UI thread doesn't scan huge EPG on every bind
             val backupTag = if (item.type == ContentType.LIVE && item.fallbackUrls.isNotEmpty()) {
                 " • ${item.fallbackUrls.size + 1} Feeds"
             } else ""
