@@ -26,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -61,39 +60,28 @@ class HomeActivity : AppCompatActivity() {
         if (::root.isInitialized) buildDashboard()
     }
 
-    private fun currentGreeting(): String {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        return if (hour < 12) "Good morning" else "Good evening"
-    }
-
     private fun buildDashboard() {
         root.removeAllViews()
         firstFocusView = null
 
+        // Fancy Juggernaut Media Center header in place of "Good morning"
         root.addView(TextView(this).apply {
             text = "♠️𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ ♠️"
-            textSize = 22f
+            textSize = 26f
             setTextColor(Color.parseColor("#22D3EE"))
             setTypeface(null, Typeface.BOLD)
             setPadding(0, 0, 0, 8)
         })
 
-        val timeStr = SimpleDateFormat("h:mm a", Locale.US).format(Date())
-        root.addView(TextView(this).apply {
-            text = "${currentGreeting()} • $timeStr"
-            textSize = 30f
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-        })
-
-        val dateStr = SimpleDateFormat("EEEE, MMMM d", Locale.US).format(Date())
+        val dateStr = SimpleDateFormat("EEEE, MMMM d • h:mm a", Locale.US).format(Date())
         root.addView(TextView(this).apply {
             text = dateStr
             textSize = 15f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 4, 0, 14)
+            setPadding(0, 0, 0, 14)
         })
 
+        // EPG Status + Refresh
         val epgRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -143,6 +131,7 @@ class HomeActivity : AppCompatActivity() {
         epgRow.addView(epgBtn)
         root.addView(epgRow)
 
+        // Hero / Last Watched OR Inline Player
         val last = prefs.getLastWatched()
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -243,6 +232,7 @@ class HomeActivity : AppCompatActivity() {
         }
         root.addView(hero)
 
+        // 2x3 Grid Tiles
         root.addView(tileRow(
             TileData("📺", "Live TV", "${IptvRepository.liveItems.size} channels", "#1D4ED8", "#3B82F6") {
                 openBrowser(ContentType.LIVE, guideMode = false)
@@ -268,15 +258,18 @@ class HomeActivity : AppCompatActivity() {
             }
         ))
 
+        // Favourites Section
         val favUrls = prefs.getFavourites()
         val favItems = IptvRepository.liveItems.filter { favUrls.contains(it.streamUrl) }.take(6)
         root.addView(sectionTitle("★ Favourites"))
         root.addView(horizontalCards(favItems, "Tap a channel and favourite to see it here"))
 
+        // Recently Watched Section
         val recent = prefs.getRecentItems().take(6)
         root.addView(sectionTitle("🕒 Recently watched"))
         root.addView(horizontalCards(recent, "Channels you open will appear here"))
 
+        // Bottom nav bar
         root.addView(bottomNav())
         firstFocusView?.requestFocus()
     }
