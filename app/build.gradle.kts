@@ -11,7 +11,7 @@ android {
         applicationId = "com.juggernaut.iptv"
         minSdk = 21
         targetSdk = 34
-        versionCode = 102
+        versionCode = 103
         versionName = "1.0.103"
     }
 
