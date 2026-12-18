@@ -56,7 +56,7 @@ class HomeActivity : AppCompatActivity() {
         root.removeAllViews()
         firstFocusView = null
 
-        // Fancy Brand Header ABOVE Good morning
+        // Fancy Brand Header above Good morning
         root.addView(TextView(this).apply {
             text = "𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ"
             textSize = 18f
@@ -104,7 +104,7 @@ class HomeActivity : AppCompatActivity() {
                 player = this@HomeActivity.player
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    480
+                    440
                 )
             }
             playerView = pv
@@ -198,8 +198,8 @@ class HomeActivity : AppCompatActivity() {
             TileData("🔍", "Search", "Find anything", "#D97706", "#F59E0B") {
                 openBrowser(ContentType.LIVE, guideMode = false)
             },
-            TileData("⚙", "Groups", "Change selected groups", "#BE185D", "#EC4899") {
-                startActivity(Intent(this, GroupPickerActivity::class.java))
+            TileData("⏺", "Recordings", "Scheduled & saved", "#BE185D", "#EC4899") {
+                startActivity(Intent(this, RecordingsActivity::class.java))
             }
         ))
 
