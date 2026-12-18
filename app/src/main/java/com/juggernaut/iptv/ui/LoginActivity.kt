@@ -26,7 +26,16 @@ class LoginActivity : AppCompatActivity() {
 
         prefs.getPortal()?.let { saved ->
             if (intent.getBooleanExtra("EDIT_PORTAL", false).not()) {
-                connectWithConfig(saved)
+                val alreadyLoaded = IptvRepository.liveItems.isNotEmpty() ||
+                        IptvRepository.vodItems.isNotEmpty() ||
+                        IptvRepository.seriesItems.isNotEmpty()
+
+                if (alreadyLoaded) {
+                    startActivity(Intent(this@LoginActivity, HomeActivity::class.java))
+                    finish()
+                } else {
+                    connectWithConfig(saved)
+                }
                 return
             }
         }
@@ -74,7 +83,7 @@ class LoginActivity : AppCompatActivity() {
 
     private fun connectWithConfig(config: PortalConfig) {
         binding.btnConnect.isEnabled = false
-        binding.tvStatus.text = "Loading Live TV, Movies, Series & EPG..."
+        binding.tvStatus.text = "Loading Live TV, Movies & Series..."
 
         lifecycleScope.launch {
             val result = IptvRepository.loadAllContent(config)
