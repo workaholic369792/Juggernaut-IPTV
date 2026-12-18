@@ -8,11 +8,11 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.juggernaut.iptv"
+        applicationId = "com.juggernaut.mediacenter"
         minSdk = 21
         targetSdk = 34
-        versionCode = 103
-        versionName = "1.0.103"
+        versionCode = 200
+        versionName = "2.0.0"
     }
 
     buildFeatures {
