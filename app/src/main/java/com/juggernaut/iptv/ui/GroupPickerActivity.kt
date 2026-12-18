@@ -137,6 +137,20 @@ class GroupPickerActivity : AppCompatActivity() {
             allGroups = withContext(Dispatchers.Default) {
                 IptvRepository.getAllLiveGroups()
             }
+            if (allGroups.isEmpty()) {
+                val portal = prefs.getPortal()
+                if (portal != null) {
+                    tvSelectedCount.text = "Reloading playlist..."
+                    IptvRepository.loadAllContent(portal)
+                    allGroups = withContext(Dispatchers.Default) {
+                        IptvRepository.getAllLiveGroups()
+                    }
+                }
+            }
+            if (allGroups.isEmpty()) {
+                tvSelectedCount.text = "No groups found. Check your playlist URL/credentials."
+                return@launch
+            }
             val saved = prefs.getSelectedGroups(ContentType.LIVE.name)
             if (saved.isNotEmpty()) {
                 selectedGroups.addAll(saved.filter { allGroups.contains(it) })
