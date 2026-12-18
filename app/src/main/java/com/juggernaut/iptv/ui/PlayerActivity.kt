@@ -22,12 +22,12 @@ class PlayerActivity : AppCompatActivity() {
 
         val primaryUrl = intent.getStringExtra("STREAM_URL").orEmpty()
         val fallbacks = intent.getStringArrayListExtra("FALLBACKS").orEmpty()
-        val title = intent.getStringExtra("TITLE") ?: "Juggernaut Stream"
+        val title = intent.getStringExtra("TITLE") ?: "Live Stream"
 
         streamQueue.add(primaryUrl)
         streamQueue.addAll(fallbacks)
 
-        binding.tvOverlayInfo.text = "♠️𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ ♠️ • $title"
+        binding.tvOverlayInfo.text = "𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ • $title"
         startPlayback()
     }
 
