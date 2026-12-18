@@ -1,3 +1,4 @@
+```kotlin
 package com.juggernaut.iptv.ui
 
 import android.content.Intent
@@ -59,17 +60,17 @@ class LoginActivity : AppCompatActivity() {
     }
 
     private fun setupQrCompanion() {
-        val url = LocalCompanionServer.getLocalIpUrl(this)
-        binding.tvCompanionUrl.text = url
         runCatching {
+            val url = LocalCompanionServer.getLocalIpUrl(this)
+            binding.tvCompanionUrl.text = url
             binding.ivQrCode.setImageBitmap(LocalCompanionServer.generateQrBitmap(url))
+            companionServer = LocalCompanionServer { receivedConfig ->
+                runOnUiThread {
+                    binding.tvStatus.text = "Received from phone! Connecting..."
+                    connectWithConfig(receivedConfig)
+                }
+            }.also { it.start() }
         }
-        companionServer = LocalCompanionServer { receivedConfig ->
-            runOnUiThread {
-                binding.tvStatus.text = "Received from phone! Connecting..."
-                connectWithConfig(receivedConfig)
-            }
-        }.also { it.start() }
     }
 
     private fun connectWithConfig(config: PortalConfig) {
@@ -84,13 +85,14 @@ class LoginActivity : AppCompatActivity() {
                 finish()
             } else {
                 binding.btnConnect.isEnabled = true
-                binding.tvStatus.text = "Connection failed. Check portal URL or credentials."
+                val err = result.exceptionOrNull()?.message ?: "Connection failed"
+                binding.tvStatus.text = "Error: $err"
             }
         }
     }
 
     override fun onDestroy() {
-        companionServer?.stop()
+        runCatching { companionServer?.stop() }
         super.onDestroy()
     }
 }
