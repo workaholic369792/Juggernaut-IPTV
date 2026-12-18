@@ -13,9 +13,15 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
 import com.juggernaut.iptv.model.ContentType
+import com.juggernaut.iptv.model.MediaItemModel
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -25,6 +31,10 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var prefs: PrefsManager
     private lateinit var root: LinearLayout
     private var firstFocusView: View? = null
+
+    private var player: ExoPlayer? = null
+    private var playerView: PlayerView? = null
+    private var currentPlayingTitle: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +56,15 @@ class HomeActivity : AppCompatActivity() {
         root.removeAllViews()
         firstFocusView = null
 
+        // Brand Header
+        root.addView(TextView(this).apply {
+            text = "𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ"
+            textSize = 16f
+            setTextColor(Color.parseColor("#22D3EE"))
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, 8)
+        })
+
         // Greeting
         root.addView(TextView(this).apply {
             text = "Good morning"
@@ -61,7 +80,7 @@ class HomeActivity : AppCompatActivity() {
             setPadding(0, 4, 0, 20)
         })
 
-        // Hero / Last Watched card
+        // Hero / Last Watched OR Inline Player
         val last = prefs.getLastWatched()
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -73,79 +92,99 @@ class HomeActivity : AppCompatActivity() {
             }
             setPadding(28, 24, 28, 24)
         }
-        hero.addView(TextView(this).apply {
-            text = if (last != null) "LAST WATCHED • ${last.category}" else "READY TO STREAM"
-            textSize = 13f
-            setTextColor(Color.parseColor("#22D3EE"))
-        })
-        hero.addView(TextView(this).apply {
-            text = last?.name ?: "No channel selected yet"
-            textSize = 24f
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-            setPadding(0, 8, 0, 10)
-        })
-        hero.addView(TextView(this).apply {
-            text = "Live TV • ${IptvRepository.liveItems.size} channels active in selected groups"
-            textSize = 13f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 0, 0, 18)
-        })
 
-        val heroBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnKeep = TextView(this).apply {
-            text = "▶  Keep watching"
-            textSize = 15f
-            setTextColor(Color.BLACK)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#22D3EE"))
-                cornerRadius = 20f
+        if (player != null) {
+            hero.addView(TextView(this).apply {
+                text = "NOW PLAYING • $currentPlayingTitle"
+                textSize = 13f
+                setTextColor(Color.parseColor("#22D3EE"))
+                setPadding(0, 0, 0, 10)
+            })
+            val pv = PlayerView(this).apply {
+                player = this@HomeActivity.player
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    480
+                )
             }
-            setPadding(28, 16, 28, 16)
-            setOnClickListener {
-                if (last != null) launchPlayer(last.streamUrl, last.name)
-                else openBrowser(ContentType.LIVE)
-            }
-        }
-        val btnList = TextView(this).apply {
-            text = "☰  Channel list"
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1E293B"))
-                setStroke(1, Color.parseColor("#475569"))
-                cornerRadius = 20f
-            }
-            setPadding(28, 16, 28, 16)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { leftMargin = 14 }
-            setOnClickListener { openBrowser(ContentType.LIVE) }
-        }
-        makeTvFocusable(btnKeep)
-        makeTvFocusable(btnList)
-        if (firstFocusView == null) firstFocusView = btnKeep
+            playerView = pv
+            hero.addView(pv)
+        } else {
+            hero.addView(TextView(this).apply {
+                text = if (last != null) "LAST WATCHED • ${last.category}" else "READY TO STREAM"
+                textSize = 13f
+                setTextColor(Color.parseColor("#22D3EE"))
+            })
+            hero.addView(TextView(this).apply {
+                text = last?.name ?: "No channel selected yet"
+                textSize = 24f
+                setTextColor(Color.WHITE)
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, 8, 0, 10)
+            })
+            hero.addView(TextView(this).apply {
+                text = "Live TV • ${IptvRepository.liveItems.size} channels active in selected groups"
+                textSize = 13f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, 0, 0, 18)
+            })
 
-        heroBtnRow.addView(btnKeep)
-        heroBtnRow.addView(btnList)
-        hero.addView(heroBtnRow)
+            val heroBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val btnKeep = TextView(this).apply {
+                text = "▶  Keep watching"
+                textSize = 15f
+                setTextColor(Color.BLACK)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#22D3EE"))
+                    cornerRadius = 20f
+                }
+                setPadding(28, 16, 28, 16)
+                setOnClickListener {
+                    if (last != null) playInline(last)
+                    else openBrowser(ContentType.LIVE)
+                }
+            }
+            val btnList = TextView(this).apply {
+                text = "☰  Channel list"
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#1E293B"))
+                    setStroke(1, Color.parseColor("#475569"))
+                    cornerRadius = 20f
+                }
+                setPadding(28, 16, 28, 16)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = 14 }
+                setOnClickListener { openBrowser(ContentType.LIVE) }
+            }
+            makeTvFocusable(btnKeep)
+            makeTvFocusable(btnList)
+            if (firstFocusView == null) firstFocusView = btnKeep
+
+            heroBtnRow.addView(btnKeep)
+            heroBtnRow.addView(btnList)
+            hero.addView(heroBtnRow)
+        }
         root.addView(hero)
 
         // 2x3 Grid Tiles
+        val epgStatus = if (IptvRepository.hasEpg()) "EPG Loaded" else "Tap to load EPG"
         root.addView(tileRow(
             TileData("📺", "Live TV", "${IptvRepository.liveItems.size} channels", "#1D4ED8", "#3B82F6") { openBrowser(ContentType.LIVE) },
             TileData("🎬", "Movies", "Discover", "#DC2626", "#F97316") { openBrowser(ContentType.VOD) }
         ))
         root.addView(tileRow(
             TileData("📼", "Series", "Discover", "#7C3AED", "#A855F7") { openBrowser(ContentType.SERIES) },
-            TileData("📅", "TV Guide", "What's on when", "#059669", "#10B981") { openBrowser(ContentType.LIVE) }
+            TileData("📅", "TV Guide", epgStatus, "#059669", "#10B981") { openTvGuide() }
         ))
         root.addView(tileRow(
             TileData("🔍", "Search", "Find anything", "#D97706", "#F59E0B") { openBrowser(ContentType.LIVE) },
-            TileData("⏺", "Recordings", "& downloads", "#BE185D", "#EC4899") {
+            TileData("⚙", "Groups", "Change selected groups", "#BE185D", "#EC4899") {
                 startActivity(Intent(this, GroupPickerActivity::class.java))
             }
         ))
@@ -163,8 +202,55 @@ class HomeActivity : AppCompatActivity() {
 
         // Bottom nav bar
         root.addView(bottomNav())
-
         firstFocusView?.requestFocus()
+    }
+
+    private fun playInline(item: MediaItemModel) {
+        if (player == null) {
+            player = ExoPlayer.Builder(this).build()
+        }
+        player?.let { exo ->
+            exo.setMediaItem(MediaItem.fromUri(item.streamUrl))
+            exo.prepare()
+            exo.playWhenReady = true
+        }
+        currentPlayingTitle = item.name
+        prefs.addRecentItem(item)
+        buildDashboard()
+    }
+
+    private fun stopInlinePlayer() {
+        player?.stop()
+        player?.release()
+        player = null
+        playerView = null
+        currentPlayingTitle = ""
+    }
+
+    override fun onStop() {
+        super.onStop()
+        player?.pause()
+    }
+
+    override fun onDestroy() {
+        stopInlinePlayer()
+        super.onDestroy()
+    }
+
+    private fun openTvGuide() {
+        if (IptvRepository.hasEpg()) {
+            openBrowser(ContentType.LIVE)
+            return
+        }
+        val portal = prefs.getPortal()
+        if (portal == null) {
+            openBrowser(ContentType.LIVE)
+            return
+        }
+        lifecycleScope.launch {
+            IptvRepository.reloadEpgOnly(portal)
+            openBrowser(ContentType.LIVE)
+        }
     }
 
     private fun makeTvFocusable(view: View) {
@@ -188,7 +274,7 @@ class HomeActivity : AppCompatActivity() {
         setPadding(0, 26, 0, 12)
     }
 
-    private fun horizontalCards(items: List<com.juggernaut.iptv.model.MediaItemModel>, emptyHint: String): HorizontalScrollView {
+    private fun horizontalCards(items: List<MediaItemModel>, emptyHint: String): HorizontalScrollView {
         val hScroll = HorizontalScrollView(this)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -214,7 +300,7 @@ class HomeActivity : AppCompatActivity() {
                     layoutParams = LinearLayout.LayoutParams(260, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         rightMargin = 16
                     }
-                    setOnClickListener { launchPlayer(item.streamUrl, item.name) }
+                    setOnClickListener { playInline(item) }
                 }
                 makeTvFocusable(card)
                 card.addView(TextView(this).apply {
@@ -300,7 +386,7 @@ class HomeActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = 28 }
         }
-        listOf("🏠 Home", "📺 Live", "🎬 Movies", "🔍 Search", "⚙ Portal").forEachIndexed { idx, label ->
+        listOf("🏠 Home", "📺 Live", "🎬 Movies", "📅 Guide", "⚙ Portal").forEachIndexed { idx, label ->
             val navItem = TextView(this).apply {
                 text = label
                 textSize = 14f
@@ -310,7 +396,7 @@ class HomeActivity : AppCompatActivity() {
                     when (idx) {
                         1 -> openBrowser(ContentType.LIVE)
                         2 -> openBrowser(ContentType.VOD)
-                        3 -> openBrowser(ContentType.LIVE)
+                        3 -> openTvGuide()
                         4 -> startActivity(Intent(this@HomeActivity, LoginActivity::class.java).putExtra("EDIT_PORTAL", true))
                     }
                 }
@@ -323,13 +409,6 @@ class HomeActivity : AppCompatActivity() {
 
     private fun openBrowser(type: ContentType) {
         startActivity(Intent(this, BrowserActivity::class.java).putExtra("CONTENT_TYPE", type.name))
-    }
-
-    private fun launchPlayer(url: String, title: String) {
-        startActivity(Intent(this, PlayerActivity::class.java).apply {
-            putExtra("STREAM_URL", url)
-            putExtra("TITLE", title)
-        })
     }
 
     data class TileData(
