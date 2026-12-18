@@ -35,6 +35,7 @@ object IptvRepository {
     var seriesItems: List<MediaItemModel> = emptyList()
 
     var epgMap: Map<String, EpgList> = emptyMap()
+    var detectedEpgUrl: String = ""
 
     private const val MAX_LIVE = 15000
     private const val MAX_VOD = 8000
@@ -42,6 +43,8 @@ object IptvRepository {
 
     suspend fun loadAllContent(config: PortalConfig): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
+            detectedEpgUrl = ""
+
             if (config.mode == "XTREAM") {
                 val server = normalizeUrl(config.serverUrl)
                 if (server.isBlank() || config.username.isBlank()) {
@@ -89,6 +92,7 @@ object IptvRepository {
     private fun resolveEpgUrl(config: PortalConfig): String {
         val explicit = normalizeUrl(config.epgUrl)
         if (explicit.isNotBlank()) return explicit
+        if (detectedEpgUrl.isNotBlank()) return detectedEpgUrl
 
         return if (config.mode == "XTREAM") {
             val server = normalizeUrl(config.serverUrl)
@@ -186,7 +190,14 @@ object IptvRepository {
                     if (liveCount >= MAX_LIVE && vodCount >= MAX_VOD && seriesCount >= MAX_SERIES) break
 
                     val trimmed = line.trim()
-                    if (trimmed.startsWith("#EXTINF:")) {
+
+                    // Detect built-in EPG URL from #EXTM3U header
+                    if (trimmed.startsWith("#EXTM3U")) {
+                        val tvg = extractAttr(trimmed, "x-tvg-url").ifBlank { extractAttr(trimmed, "url-tvg") }
+                        if (tvg.isNotBlank()) {
+                            detectedEpgUrl = normalizeUrl(tvg)
+                        }
+                    } else if (trimmed.startsWith("#EXTINF:")) {
                         currentName = trimmed.substringAfterLast(",").trim().ifBlank { "Channel" }
                         currentGroup = extractAttr(trimmed, "group-title").ifBlank { "General" }
                         currentLogo = extractAttr(trimmed, "tvg-logo")
@@ -245,6 +256,7 @@ object IptvRepository {
             val tempMap = HashMap<String, EpgList>()
             val fmt1 = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
             val fmt2 = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
+            val fmt3 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
 
             var eventType = parser.eventType
             var channelId = ""
@@ -260,10 +272,8 @@ object IptvRepository {
                             channelId = parser.getAttributeValue(null, "channel") ?: ""
                             val startRaw = parser.getAttributeValue(null, "start") ?: ""
                             val stopRaw = parser.getAttributeValue(null, "stop") ?: ""
-                            startMs = runCatching { fmt1.parse(startRaw)?.time }.getOrNull()
-                                ?: runCatching { fmt2.parse(startRaw)?.time }.getOrNull() ?: 0L
-                            endMs = runCatching { fmt1.parse(stopRaw)?.time }.getOrNull()
-                                ?: runCatching { fmt2.parse(stopRaw)?.time }.getOrNull() ?: 0L
+                            startMs = parseEpgTime(startRaw, fmt1, fmt2, fmt3)
+                            endMs = parseEpgTime(stopRaw, fmt1, fmt2, fmt3)
                             title = ""
                             desc = ""
                         }
@@ -271,26 +281,43 @@ object IptvRepository {
                         "desc" -> desc = runCatching { parser.nextText() }.getOrDefault("")
                     }
                 } else if (eventType == XmlPullParser.END_TAG && parser.name == "programme" && channelId.isNotBlank()) {
-                    tempMap.getOrPut(channelId) { EpgList() }
-                        .add(EpgProgram(channelId, title, desc, startMs, endMs))
+                    if (title.isNotBlank()) {
+                        tempMap.getOrPut(channelId) { EpgList() }
+                            .add(EpgProgram(channelId, title, desc, startMs, endMs))
+                    }
                 }
                 eventType = parser.next()
             }
-            epgMap = tempMap
+            if (tempMap.isNotEmpty()) {
+                epgMap = tempMap
+            }
         }
     }
 
-    // Real EPG if loaded, otherwise hardcoded 2-hour rotating schedule per category/channel
+    private fun parseEpgTime(raw: String, vararg fmts: SimpleDateFormat): Long {
+        if (raw.isBlank()) return 0L
+        for (f in fmts) {
+            val t = runCatching { f.parse(raw)?.time }.getOrNull()
+            if (t != null) return t
+        }
+        return 0L
+    }
+
+    // Real EPG first; if missing, always return hardcoded guide so every channel shows Now/Next
     fun getNowAndNext(channelId: String, category: String = "", channelName: String = ""): Pair<String, String> {
-        if (epgMap.isNotEmpty() && channelId.isNotBlank()) {
-            val programs = epgMap[channelId]
-            if (programs != null && programs.isNotEmpty()) {
-                val now = System.currentTimeMillis()
-                val currentIdx = programs.indexOfFirst { now in it.startTimeMs..it.endTimeMs }
-                if (currentIdx != -1) {
-                    val current = programs[currentIdx].title
-                    val next = programs.getOrNull(currentIdx + 1)?.title?.let { "Next: $it" } ?: ""
-                    return current to next
+        if (epgMap.isNotEmpty()) {
+            val lookupIds = listOf(channelId, channelName, channelName.substringBefore(":").trim(), channelName.substringAfter(":").trim())
+            for (id in lookupIds) {
+                if (id.isBlank()) continue
+                val programs = epgMap[id] ?: epgMap.entries.firstOrNull { it.key.equals(id, ignoreCase = true) }?.value
+                if (programs != null && programs.isNotEmpty()) {
+                    val now = System.currentTimeMillis()
+                    val currentIdx = programs.indexOfFirst { now in it.startTimeMs..it.endTimeMs }
+                    if (currentIdx != -1) {
+                        val current = programs[currentIdx].title
+                        val next = programs.getOrNull(currentIdx + 1)?.title?.let { "Next: $it" } ?: ""
+                        return current to next
+                    }
                 }
             }
         }
@@ -300,34 +327,38 @@ object IptvRepository {
     private fun hardcodedNowAndNext(category: String, channelName: String): Pair<String, String> {
         val key = "$category $channelName".lowercase()
         val pool = when {
+            key.contains("a&e") -> listOf("Live PD", "Crime Stories", "Intervention", "The First 48", "Court Cam", "Neighborhood Wars")
+            key.contains("abc") -> listOf("Good Morning America", "ABC World News Tonight", "PrimeTime", "Local News", "Shark Tank", "20/20")
+            key.contains("accuweather") -> listOf("AccuWeather Now", "Storm Watch Live", "National Forecast", "Severe Weather Update", "Weekend Outlook")
+            key.contains("amc") -> listOf("The Walking Dead", "Better Call Saul", "Classic Movie Block", "Fear the Walking Dead", "Interview with the Vampire")
             key.contains("sport") || key.contains("espn") || key.contains("fox sports") ||
                     key.contains("nba") || key.contains("nfl") || key.contains("ufc") ||
-                    key.contains("ppv") || key.contains("fight") -> listOf(
+                    key.contains("ppv") || key.contains("fight") || key.contains("big10") -> listOf(
                 "Live Sports Center", "Game Day Live", "Championship Replay",
                 "Sports Talk Daily", "Prime Time Matchup", "Classic Highlights"
             )
             key.contains("news") || key.contains("cnn") || key.contains("msnbc") ||
-                    key.contains("fox news") || key.contains("bbc") -> listOf(
+                    key.contains("fox news") || key.contains("bbc") || key.contains("weather") -> listOf(
                 "World News Now", "Breaking Headlines", "Top Stories Live",
                 "Global Report", "Evening News Desk", "Morning Briefing"
             )
             key.contains("movie") || key.contains("cinema") || key.contains("hbo") ||
-                    key.contains("starz") || key.contains("showtime") || key.contains("a&e") ||
-                    key.contains("tnt") || key.contains("amc") -> listOf(
+                    key.contains("starz") || key.contains("showtime") || key.contains("tnt") ||
+                    key.contains("paramount") || key.contains("syfy") -> listOf(
                 "Feature Film", "Prime Time Movie", "Action Thriller Block",
                 "Classic Cinema", "Drama Special", "Late Night Movie"
             )
             key.contains("kids") || key.contains("cartoon") || key.contains("disney") ||
-                    key.contains("nick") || key.contains("family") -> listOf(
+                    key.contains("nick") || key.contains("family") || key.contains("christmas") -> listOf(
                 "Kids Cartoon Block", "Animated Adventures", "Family Fun Show",
-                "Junior Heroes", "Story Time", "Weekend Kids Special"
+                "Junior Heroes", "Story Time", "Holiday Special"
             )
             key.contains("music") || key.contains("mtv") || key.contains("vevo") -> listOf(
                 "Top Hits Countdown", "Music Video Mix", "Live Concert Hour",
                 "Throwback Tracks", "New Releases", "Chill Vibes"
             )
             key.contains("doc") || key.contains("history") || key.contains("discovery") ||
-                    key.contains("nat") || key.contains("geo") -> listOf(
+                    key.contains("nat") || key.contains("geo") || key.contains("animal") -> listOf(
                 "World Explorers", "History Uncovered", "Wild Planet",
                 "How It Works", "Deep Ocean Mysteries", "Ancient Civilizations"
             )
@@ -336,8 +367,9 @@ object IptvRepository {
                 "Evening Special", "Midday Programming", "Late Night Spotlight"
             )
         }
-        val slotMs = 2 * 60 * 60 * 1000L
-        val slot = (System.currentTimeMillis() / slotMs).toInt()
+        val slotMs = 60 * 60 * 1000L // rotates every hour
+        val offset = (channelName.hashCode().toLong() and 0x7fffffffL) / 1000L
+        val slot = ((System.currentTimeMillis() / slotMs) + offset).toInt()
         val current = pool[Math.floorMod(slot, pool.size)]
         val next = pool[Math.floorMod(slot + 1, pool.size)]
         return current to "Next: $next"
