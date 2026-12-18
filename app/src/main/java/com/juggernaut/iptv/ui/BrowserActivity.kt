@@ -72,7 +72,7 @@ class BrowserActivity : AppCompatActivity() {
         val lm = LinearLayoutManager(this)
         binding.rvItems.layoutManager = lm
         mediaAdapter = MediaAdapter(
-            emptyList(),
+            mutableListOf(),
             onClick = { item ->
                 val i = Intent(this, PlayerActivity::class.java).apply {
                     putExtra("STREAM_URL", item.streamUrl)
