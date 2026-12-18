@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -62,7 +63,7 @@ class BrowserActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         tvHeader = TextView(this).apply {
-            text = "LIVE TV"
+            text = contentType.name
             textSize = 24f
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -78,6 +79,12 @@ class BrowserActivity : AppCompatActivity() {
                 cornerRadius = 20f
             }
             setPadding(26, 14, 26, 14)
+            isFocusable = true
+            isFocusableInTouchMode = false
+            setOnFocusChangeListener { v, hasFocus ->
+                v.animate().scaleX(if (hasFocus) 1.08f else 1f).scaleY(if (hasFocus) 1.08f else 1f).setDuration(120).start()
+                v.alpha = if (hasFocus) 1f else 0.88f
+            }
             setOnClickListener { showCategoriesModal() }
         }
         topBar.addView(tvHeader)
@@ -120,12 +127,9 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun showCategoriesModal() {
-        val hidden = prefs.getHiddenChannels()
-        val visibleCats = activeCategories.filter { cat ->
-            rawList.any { it.category.ifBlank { "General" } == cat && !hidden.contains(it.streamUrl) }
-        }
+        val visibleCats = activeCategories
         val options = (listOf("ALL") + visibleCats).toTypedArray()
-        val builder = AlertDialog.Builder(this)
+        AlertDialog.Builder(this)
             .setTitle("Categories")
             .setItems(options) { _, which ->
                 selectedCategory = options[which]
@@ -136,12 +140,11 @@ class BrowserActivity : AppCompatActivity() {
                 finish()
             }
             .setNegativeButton("Close", null)
-        builder.show()
+            .show()
     }
 
     private fun refresh() {
         filterJob?.cancel()
-        val q = ""
         val cat = selectedCategory
         filterJob = lifecycleScope.launch {
             val list = withContext(Dispatchers.Default) {
@@ -181,10 +184,23 @@ class BrowserActivity : AppCompatActivity() {
                     cornerRadius = 20f
                 }
                 setPadding(24, 20, 24, 20)
+                isFocusable = true
+                isFocusableInTouchMode = false
                 layoutParams = ViewGroup.MarginLayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = 12 }
+                setOnFocusChangeListener { v, hasFocus ->
+                    v.animate()
+                        .scaleX(if (hasFocus) 1.04f else 1f)
+                        .scaleY(if (hasFocus) 1.04f else 1f)
+                        .setDuration(120)
+                        .start()
+                    (v.background as? GradientDrawable)?.apply {
+                        setStroke(if (hasFocus) 4 else 1, if (hasFocus) Color.parseColor("#22D3EE") else Color.parseColor("#334155"))
+                    }
+                    v.alpha = if (hasFocus) 1f else 0.9f
+                }
             }
             val t = TextView(ctx).apply {
                 setTextColor(Color.WHITE)
