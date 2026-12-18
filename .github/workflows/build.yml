@@ -1,4 +1,4 @@
-name: Build Juggernaut APK
+name: Build Juggernaut Media Center APK
 
 on:
   push:
@@ -24,17 +24,14 @@ jobs:
         with:
           gradle-version: 8.7
 
-      - name: Cache Debug Keystore (keeps same signing key)
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
-
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/JuggernautMediaCenter-v2-debug.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: juggernaut-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: JuggernautMediaCenter-v2-apk
+          path: app/build/outputs/apk/debug/JuggernautMediaCenter-v2-debug.apk
