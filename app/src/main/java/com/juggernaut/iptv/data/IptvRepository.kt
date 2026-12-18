@@ -9,8 +9,12 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.text.SimpleDateFormat
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 object IptvRepository {
@@ -59,10 +63,40 @@ object IptvRepository {
                 rawVod = parsed.filter { it.type == ContentType.VOD }
                 rawSeries = parsed.filter { it.type == ContentType.SERIES }
             }
+
             applyGroupFilter(emptySet())
+
+            val epgUrl = resolveEpgUrl(config)
+            if (epgUrl.isNotBlank()) {
+                runCatching { loadEpgStream(epgUrl) }
+            }
+
             Result.success(true)
         } catch (t: Throwable) {
             Result.failure(Exception(t.message ?: "Failed to load playlist"))
+        }
+    }
+
+    fun hasEpg(): Boolean = epgMap.isNotEmpty()
+
+    suspend fun reloadEpgOnly(config: PortalConfig): Boolean = withContext(Dispatchers.IO) {
+        val epgUrl = resolveEpgUrl(config)
+        if (epgUrl.isBlank()) return@withContext false
+        runCatching { loadEpgStream(epgUrl) }
+        epgMap.isNotEmpty()
+    }
+
+    private fun resolveEpgUrl(config: PortalConfig): String {
+        val explicit = normalizeUrl(config.epgUrl)
+        if (explicit.isNotBlank()) return explicit
+
+        return if (config.mode == "XTREAM") {
+            val server = normalizeUrl(config.serverUrl)
+            if (server.isNotBlank() && config.username.isNotBlank()) {
+                "$server/xmltv.php?username=${config.username}&password=${config.password}"
+            } else ""
+        } else {
+            ""
         }
     }
 
@@ -198,7 +232,62 @@ object IptvRepository {
         return if (end == -1) "" else line.substring(valStart, end)
     }
 
+    private fun loadEpgStream(url: String) {
+        val req = Request.Builder().url(url).header("User-Agent", "JuggernautIPTV/1.0").build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return
+            val stream = resp.body?.byteStream() ?: return
+
+            val factory = XmlPullParserFactory.newInstance()
+            val parser = factory.newPullParser()
+            parser.setInput(stream, "UTF-8")
+
+            val tempMap = HashMap<String, EpgList>()
+            val fmt1 = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
+            val fmt2 = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
+
+            var eventType = parser.eventType
+            var channelId = ""
+            var startMs = 0L
+            var endMs = 0L
+            var title = ""
+            var desc = ""
+
+            while (eventType != XmlPullParser.END_DOCUMENT) {
+                if (eventType == XmlPullParser.START_TAG) {
+                    when (parser.name) {
+                        "programme" -> {
+                            channelId = parser.getAttributeValue(null, "channel") ?: ""
+                            val startRaw = parser.getAttributeValue(null, "start") ?: ""
+                            val stopRaw = parser.getAttributeValue(null, "stop") ?: ""
+                            startMs = runCatching { fmt1.parse(startRaw)?.time }.getOrNull()
+                                ?: runCatching { fmt2.parse(startRaw)?.time }.getOrNull() ?: 0L
+                            endMs = runCatching { fmt1.parse(stopRaw)?.time }.getOrNull()
+                                ?: runCatching { fmt2.parse(stopRaw)?.time }.getOrNull() ?: 0L
+                            title = ""
+                            desc = ""
+                        }
+                        "title" -> title = runCatching { parser.nextText() }.getOrDefault("")
+                        "desc" -> desc = runCatching { parser.nextText() }.getOrDefault("")
+                    }
+                } else if (eventType == XmlPullParser.END_TAG && parser.name == "programme" && channelId.isNotBlank()) {
+                    tempMap.getOrPut(channelId) { EpgList() }
+                        .add(EpgProgram(channelId, title, desc, startMs, endMs))
+                }
+                eventType = parser.next()
+            }
+            epgMap = tempMap
+        }
+    }
+
     fun getNowAndNext(channelId: String): Pair<String, String> {
-        return "Live Broadcast" to ""
+        if (channelId.isBlank() || epgMap.isEmpty()) return "Live Broadcast" to ""
+        val programs = epgMap[channelId] ?: return "Live Broadcast" to ""
+        val now = System.currentTimeMillis()
+        val currentIdx = programs.indexOfFirst { now in it.startTimeMs..it.endTimeMs }
+        if (currentIdx == -1) return "Live Broadcast" to ""
+        val current = programs[currentIdx].title
+        val next = programs.getOrNull(currentIdx + 1)?.title?.let { "Next: $it" } ?: ""
+        return current to next
     }
 }
