@@ -67,7 +67,7 @@ class BrowserActivity : AppCompatActivity() {
             setPadding(28, 24, 28, 16)
         }
 
-        // Inline player container (hidden until channel clicked)
+        // Inline player container
         playerContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = LinearLayout.GONE
@@ -90,8 +90,11 @@ class BrowserActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         tvHeader = TextView(this).apply {
-            text = if (guideMode) "TV GUIDE • WHAT'S ON NOW" else contentType.name
-            textSize = 22f
+            text = if (guideMode)
+                "♠️𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ ♠️ • TV GUIDE"
+            else
+                "♠️𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ ♠️ • ${contentType.name}"
+            textSize = 18f
             setTextColor(Color.parseColor("#22D3EE"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -146,6 +149,19 @@ class BrowserActivity : AppCompatActivity() {
                 rawList.map { it.category.ifBlank { "General" } }.distinct().sorted()
             }
             refresh()
+
+            // If playlist has built-in EPG and not loaded yet, load in background then refresh list
+            if (contentType == ContentType.LIVE && IptvRepository.epgMap.isEmpty()) {
+                val portal = prefs.getPortal()
+                if (portal != null) {
+                    val loaded = withContext(Dispatchers.IO) {
+                        IptvRepository.reloadEpgOnly(portal)
+                    }
+                    if (loaded) {
+                        mediaAdapter.notifyDataSetChanged()
+                    }
+                }
+            }
         }
     }
 
@@ -278,8 +294,12 @@ class BrowserActivity : AppCompatActivity() {
                 val (nowShow, nextShow) = IptvRepository.getNowAndNext(
                     item.epgChannelId, item.category, item.name
                 )
-                val prefix = if (guideMode) "🟢 NOW: " else "[${item.category}] • "
-                holder.sub.text = "$prefix$nowShow${if (nextShow.isNotBlank()) "  •  $nextShow" else ""}"
+                val cleanNext = if (nextShow.startsWith("Next:", ignoreCase = true)) nextShow else "Next: $nextShow"
+                holder.sub.text = if (guideMode) {
+                    "🟢 NOW: $nowShow  •  $cleanNext"
+                } else {
+                    "▶ $nowShow  •  $cleanNext"
+                }
             } else {
                 holder.sub.text = item.category
             }
