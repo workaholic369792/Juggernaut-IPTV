@@ -1,5 +1,6 @@
 package com.juggernaut.iptv.data
 
+import android.net.Uri
 import com.juggernaut.iptv.model.ContentType
 import com.juggernaut.iptv.model.EpgProgram
 import com.juggernaut.iptv.model.MediaItemModel
@@ -14,6 +15,7 @@ import org.xmlpull.v1.XmlPullParserFactory
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -36,6 +38,10 @@ object IptvRepository {
 
     var epgMap: Map<String, EpgList> = emptyMap()
     var detectedEpgUrl: String = ""
+
+    var epgStatusText: String = "EPG not loaded"
+    var epgProgramCount: Int = 0
+    var epgLastUpdatedMs: Long = 0L
 
     private const val MAX_LIVE = 15000
     private const val MAX_VOD = 8000
@@ -71,7 +77,10 @@ object IptvRepository {
 
             val epgUrl = resolveEpgUrl(config)
             if (epgUrl.isNotBlank()) {
+                epgStatusText = "Loading EPG..."
                 runCatching { loadEpgStream(epgUrl) }
+            } else {
+                epgStatusText = "No EPG URL found (using built-in guide)"
             }
 
             Result.success(true)
@@ -82,11 +91,15 @@ object IptvRepository {
 
     fun hasEpg(): Boolean = epgMap.isNotEmpty()
 
-    suspend fun reloadEpgOnly(config: PortalConfig): Boolean = withContext(Dispatchers.IO) {
+    suspend fun reloadEpgOnly(config: PortalConfig): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val epgUrl = resolveEpgUrl(config)
-        if (epgUrl.isBlank()) return@withContext false
-        runCatching { loadEpgStream(epgUrl) }
-        epgMap.isNotEmpty()
+        if (epgUrl.isBlank()) {
+            epgStatusText = "No EPG URL found (using built-in guide)"
+            return@withContext false to epgStatusText
+        }
+        epgStatusText = "Refreshing EPG..."
+        val ok = runCatching { loadEpgStream(epgUrl) }.getOrDefault(false)
+        return@withContext ok to epgStatusText
     }
 
     private fun resolveEpgUrl(config: PortalConfig): String {
@@ -94,14 +107,25 @@ object IptvRepository {
         if (explicit.isNotBlank()) return explicit
         if (detectedEpgUrl.isNotBlank()) return detectedEpgUrl
 
-        return if (config.mode == "XTREAM") {
+        if (config.mode == "XTREAM") {
             val server = normalizeUrl(config.serverUrl)
             if (server.isNotBlank() && config.username.isNotBlank()) {
-                "$server/xmltv.php?username=${config.username}&password=${config.password}"
-            } else ""
-        } else {
-            ""
+                return "$server/xmltv.php?username=${config.username}&password=${config.password}"
+            }
         }
+
+        // If M3U URL is Xtream get.php with username/password query params, derive xmltv.php
+        val m3u = normalizeUrl(config.m3uUrl)
+        if (m3u.isNotBlank()) {
+            val uri = Uri.parse(m3u)
+            val user = uri.getQueryParameter("username")
+            val pass = uri.getQueryParameter("password")
+            val base = "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}"
+            if (!user.isNullOrBlank() && !pass.isNullOrBlank()) {
+                return "$base/xmltv.php?username=$user&password=$pass"
+            }
+        }
+        return ""
     }
 
     fun getAllLiveGroups(): List<String> {
@@ -188,15 +212,10 @@ object IptvRepository {
             BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
                 for (line in lines) {
                     if (liveCount >= MAX_LIVE && vodCount >= MAX_VOD && seriesCount >= MAX_SERIES) break
-
                     val trimmed = line.trim()
-
-                    // Detect built-in EPG URL from #EXTM3U header
                     if (trimmed.startsWith("#EXTM3U")) {
                         val tvg = extractAttr(trimmed, "x-tvg-url").ifBlank { extractAttr(trimmed, "url-tvg") }
-                        if (tvg.isNotBlank()) {
-                            detectedEpgUrl = normalizeUrl(tvg)
-                        }
+                        if (tvg.isNotBlank()) detectedEpgUrl = normalizeUrl(tvg)
                     } else if (trimmed.startsWith("#EXTINF:")) {
                         currentName = trimmed.substringAfterLast(",").trim().ifBlank { "Channel" }
                         currentGroup = extractAttr(trimmed, "group-title").ifBlank { "General" }
@@ -209,7 +228,6 @@ object IptvRepository {
                             lower.contains("/series/") -> ContentType.SERIES
                             else -> ContentType.LIVE
                         }
-
                         when (type) {
                             ContentType.LIVE -> {
                                 if (liveCount >= MAX_LIVE) continue
@@ -224,7 +242,6 @@ object IptvRepository {
                                 seriesCount++
                             }
                         }
-
                         items.add(MediaItemModel(idCounter.toString(), currentName, currentGroup, trimmed, currentLogo, type, currentEpg))
                         idCounter++
                     }
@@ -243,11 +260,14 @@ object IptvRepository {
         return if (end == -1) "" else line.substring(valStart, end)
     }
 
-    private fun loadEpgStream(url: String) {
+    private fun loadEpgStream(url: String): Boolean {
         val req = Request.Builder().url(url).header("User-Agent", "JuggernautIPTV/1.0").build()
         client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return
-            val stream = resp.body?.byteStream() ?: return
+            if (!resp.isSuccessful) {
+                epgStatusText = "EPG error: HTTP ${resp.code}"
+                return false
+            }
+            val stream = resp.body?.byteStream() ?: return false
 
             val factory = XmlPullParserFactory.newInstance()
             val parser = factory.newPullParser()
@@ -264,16 +284,15 @@ object IptvRepository {
             var endMs = 0L
             var title = ""
             var desc = ""
+            var count = 0
 
             while (eventType != XmlPullParser.END_DOCUMENT) {
                 if (eventType == XmlPullParser.START_TAG) {
                     when (parser.name) {
                         "programme" -> {
                             channelId = parser.getAttributeValue(null, "channel") ?: ""
-                            val startRaw = parser.getAttributeValue(null, "start") ?: ""
-                            val stopRaw = parser.getAttributeValue(null, "stop") ?: ""
-                            startMs = parseEpgTime(startRaw, fmt1, fmt2, fmt3)
-                            endMs = parseEpgTime(stopRaw, fmt1, fmt2, fmt3)
+                            startMs = parseEpgTime(parser.getAttributeValue(null, "start") ?: "", fmt1, fmt2, fmt3)
+                            endMs = parseEpgTime(parser.getAttributeValue(null, "stop") ?: "", fmt1, fmt2, fmt3)
                             title = ""
                             desc = ""
                         }
@@ -282,14 +301,23 @@ object IptvRepository {
                     }
                 } else if (eventType == XmlPullParser.END_TAG && parser.name == "programme" && channelId.isNotBlank()) {
                     if (title.isNotBlank()) {
-                        tempMap.getOrPut(channelId) { EpgList() }
-                            .add(EpgProgram(channelId, title, desc, startMs, endMs))
+                        tempMap.getOrPut(channelId) { EpgList() }.add(EpgProgram(channelId, title, desc, startMs, endMs))
+                        count++
                     }
                 }
                 eventType = parser.next()
             }
+
             if (tempMap.isNotEmpty()) {
                 epgMap = tempMap
+                epgProgramCount = count
+                epgLastUpdatedMs = System.currentTimeMillis()
+                val timeStr = SimpleDateFormat("h:mm a", Locale.US).format(Date(epgLastUpdatedMs))
+                epgStatusText = "EPG updated: $count programs ($timeStr)"
+                return true
+            } else {
+                epgStatusText = "EPG file had 0 programs"
+                return false
             }
         }
     }
@@ -303,12 +331,15 @@ object IptvRepository {
         return 0L
     }
 
-    // Real EPG first; if missing, always return hardcoded guide so every channel shows Now/Next
     fun getNowAndNext(channelId: String, category: String = "", channelName: String = ""): Pair<String, String> {
         if (epgMap.isNotEmpty()) {
-            val lookupIds = listOf(channelId, channelName, channelName.substringBefore(":").trim(), channelName.substringAfter(":").trim())
-            for (id in lookupIds) {
-                if (id.isBlank()) continue
+            val candidates = listOf(
+                channelId,
+                channelName,
+                channelName.substringBefore(":").trim(),
+                channelName.substringAfter(":").trim()
+            ).filter { it.isNotBlank() }
+            for (id in candidates) {
                 val programs = epgMap[id] ?: epgMap.entries.firstOrNull { it.key.equals(id, ignoreCase = true) }?.value
                 if (programs != null && programs.isNotEmpty()) {
                     val now = System.currentTimeMillis()
@@ -367,7 +398,7 @@ object IptvRepository {
                 "Evening Special", "Midday Programming", "Late Night Spotlight"
             )
         }
-        val slotMs = 60 * 60 * 1000L // rotates every hour
+        val slotMs = 60 * 60 * 1000L
         val offset = (channelName.hashCode().toLong() and 0x7fffffffL) / 1000L
         val slot = ((System.currentTimeMillis() / slotMs) + offset).toInt()
         val current = pool[Math.floorMod(slot, pool.size)]
