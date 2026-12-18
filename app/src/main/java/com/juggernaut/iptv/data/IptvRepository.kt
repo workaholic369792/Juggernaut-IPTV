@@ -280,14 +280,66 @@ object IptvRepository {
         }
     }
 
-    fun getNowAndNext(channelId: String): Pair<String, String> {
-        if (channelId.isBlank() || epgMap.isEmpty()) return "Live Broadcast" to ""
-        val programs = epgMap[channelId] ?: return "Live Broadcast" to ""
-        val now = System.currentTimeMillis()
-        val currentIdx = programs.indexOfFirst { now in it.startTimeMs..it.endTimeMs }
-        if (currentIdx == -1) return "Live Broadcast" to ""
-        val current = programs[currentIdx].title
-        val next = programs.getOrNull(currentIdx + 1)?.title?.let { "Next: $it" } ?: ""
-        return current to next
+    // Real EPG if loaded, otherwise hardcoded 2-hour rotating schedule per category/channel
+    fun getNowAndNext(channelId: String, category: String = "", channelName: String = ""): Pair<String, String> {
+        if (epgMap.isNotEmpty() && channelId.isNotBlank()) {
+            val programs = epgMap[channelId]
+            if (programs != null && programs.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val currentIdx = programs.indexOfFirst { now in it.startTimeMs..it.endTimeMs }
+                if (currentIdx != -1) {
+                    val current = programs[currentIdx].title
+                    val next = programs.getOrNull(currentIdx + 1)?.title?.let { "Next: $it" } ?: ""
+                    return current to next
+                }
+            }
+        }
+        return hardcodedNowAndNext(category, channelName)
+    }
+
+    private fun hardcodedNowAndNext(category: String, channelName: String): Pair<String, String> {
+        val key = "$category $channelName".lowercase()
+        val pool = when {
+            key.contains("sport") || key.contains("espn") || key.contains("fox sports") ||
+                    key.contains("nba") || key.contains("nfl") || key.contains("ufc") ||
+                    key.contains("ppv") || key.contains("fight") -> listOf(
+                "Live Sports Center", "Game Day Live", "Championship Replay",
+                "Sports Talk Daily", "Prime Time Matchup", "Classic Highlights"
+            )
+            key.contains("news") || key.contains("cnn") || key.contains("msnbc") ||
+                    key.contains("fox news") || key.contains("bbc") -> listOf(
+                "World News Now", "Breaking Headlines", "Top Stories Live",
+                "Global Report", "Evening News Desk", "Morning Briefing"
+            )
+            key.contains("movie") || key.contains("cinema") || key.contains("hbo") ||
+                    key.contains("starz") || key.contains("showtime") || key.contains("a&e") ||
+                    key.contains("tnt") || key.contains("amc") -> listOf(
+                "Feature Film", "Prime Time Movie", "Action Thriller Block",
+                "Classic Cinema", "Drama Special", "Late Night Movie"
+            )
+            key.contains("kids") || key.contains("cartoon") || key.contains("disney") ||
+                    key.contains("nick") || key.contains("family") -> listOf(
+                "Kids Cartoon Block", "Animated Adventures", "Family Fun Show",
+                "Junior Heroes", "Story Time", "Weekend Kids Special"
+            )
+            key.contains("music") || key.contains("mtv") || key.contains("vevo") -> listOf(
+                "Top Hits Countdown", "Music Video Mix", "Live Concert Hour",
+                "Throwback Tracks", "New Releases", "Chill Vibes"
+            )
+            key.contains("doc") || key.contains("history") || key.contains("discovery") ||
+                    key.contains("nat") || key.contains("geo") -> listOf(
+                "World Explorers", "History Uncovered", "Wild Planet",
+                "How It Works", "Deep Ocean Mysteries", "Ancient Civilizations"
+            )
+            else -> listOf(
+                "Live Broadcast", "Prime Time Show", "Daily Highlights",
+                "Evening Special", "Midday Programming", "Late Night Spotlight"
+            )
+        }
+        val slotMs = 2 * 60 * 60 * 1000L
+        val slot = (System.currentTimeMillis() / slotMs).toInt()
+        val current = pool[Math.floorMod(slot, pool.size)]
+        val next = pool[Math.floorMod(slot + 1, pool.size)]
+        return current to "Next: $next"
     }
 }
