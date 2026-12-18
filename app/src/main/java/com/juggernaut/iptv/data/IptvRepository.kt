@@ -22,12 +22,10 @@ object IptvRepository {
         .followRedirects(true)
         .build()
 
-    // Raw parsed lists (all groups)
     var rawLive: List<MediaItemModel> = emptyList()
     var rawVod: List<MediaItemModel> = emptyList()
     var rawSeries: List<MediaItemModel> = emptyList()
 
-    // Filtered active lists (only chosen groups)
     var liveItems: List<MediaItemModel> = emptyList()
     var vodItems: List<MediaItemModel> = emptyList()
     var seriesItems: List<MediaItemModel> = emptyList()
@@ -35,7 +33,8 @@ object IptvRepository {
     var epgMap: Map<String, EpgList> = emptyMap()
 
     private const val MAX_LIVE = 15000
-    private const val MAX_VOD = 15000
+    private const val MAX_VOD = 8000
+    private const val MAX_SERIES = 3000
 
     suspend fun loadAllContent(config: PortalConfig): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
@@ -60,15 +59,21 @@ object IptvRepository {
                 rawVod = parsed.filter { it.type == ContentType.VOD }
                 rawSeries = parsed.filter { it.type == ContentType.SERIES }
             }
-            applyGroupFilter(emptySet()) // default: keep all until user picks
+            applyGroupFilter(emptySet())
             Result.success(true)
         } catch (t: Throwable) {
             Result.failure(Exception(t.message ?: "Failed to load playlist"))
         }
     }
 
-    fun getAllLiveGroups(): List<String> =
-        rawLive.map { it.category.ifBlank { "General" } }.distinct().sorted()
+    fun getAllLiveGroups(): List<String> {
+        val liveGroups = rawLive.map { it.category.ifBlank { "General" } }.distinct().sorted()
+        if (liveGroups.isNotEmpty()) return liveGroups
+        return (rawLive + rawVod + rawSeries)
+            .map { it.category.ifBlank { "General" } }
+            .distinct()
+            .sorted()
+    }
 
     fun getAllVodGroups(): List<String> =
         rawVod.map { it.category.ifBlank { "General" } }.distinct().sorted()
@@ -79,8 +84,14 @@ object IptvRepository {
     fun applyGroupFilter(selectedLiveGroups: Set<String>) {
         liveItems = if (selectedLiveGroups.isEmpty()) rawLive
         else rawLive.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
-        vodItems = rawVod
-        seriesItems = rawSeries
+
+        if (liveItems.isEmpty() && selectedLiveGroups.isNotEmpty()) {
+            vodItems = rawVod.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
+            seriesItems = rawSeries.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
+        } else {
+            vodItems = rawVod
+            seriesItems = rawSeries
+        }
     }
 
     private fun normalizeUrl(raw: String): String {
@@ -96,7 +107,11 @@ object IptvRepository {
             val body = resp.body?.string() ?: return emptyList()
             if (!body.trimStart().startsWith("[")) return emptyList()
             val arr = JSONArray(body)
-            val cap = if (type == ContentType.LIVE) MAX_LIVE else MAX_VOD
+            val cap = when (type) {
+                ContentType.LIVE -> MAX_LIVE
+                ContentType.VOD -> MAX_VOD
+                ContentType.SERIES -> MAX_SERIES
+            }
             val count = minOf(arr.length(), cap)
             val rawList = ArrayList<MediaItemModel>(count)
             for (i in 0 until count) {
@@ -121,14 +136,21 @@ object IptvRepository {
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val stream = resp.body?.byteStream() ?: return emptyList()
+
             val items = mutableListOf<MediaItemModel>()
+            var liveCount = 0
+            var vodCount = 0
+            var seriesCount = 0
             var currentName = "Channel"
             var currentGroup = "General"
             var currentLogo = ""
             var currentEpg = ""
+            var idCounter = 0
+
             BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
                 for (line in lines) {
-                    if (items.size >= MAX_LIVE + MAX_VOD) break
+                    if (liveCount >= MAX_LIVE && vodCount >= MAX_VOD && seriesCount >= MAX_SERIES) break
+
                     val trimmed = line.trim()
                     if (trimmed.startsWith("#EXTINF:")) {
                         currentName = trimmed.substringAfterLast(",").trim().ifBlank { "Channel" }
@@ -142,7 +164,24 @@ object IptvRepository {
                             lower.contains("/series/") -> ContentType.SERIES
                             else -> ContentType.LIVE
                         }
-                        items.add(MediaItemModel(items.size.toString(), currentName, currentGroup, trimmed, currentLogo, type, currentEpg))
+
+                        when (type) {
+                            ContentType.LIVE -> {
+                                if (liveCount >= MAX_LIVE) continue
+                                liveCount++
+                            }
+                            ContentType.VOD -> {
+                                if (vodCount >= MAX_VOD) continue
+                                vodCount++
+                            }
+                            ContentType.SERIES -> {
+                                if (seriesCount >= MAX_SERIES) continue
+                                seriesCount++
+                            }
+                        }
+
+                        items.add(MediaItemModel(idCounter.toString(), currentName, currentGroup, trimmed, currentLogo, type, currentEpg))
+                        idCounter++
                     }
                 }
             }
