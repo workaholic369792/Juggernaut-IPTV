@@ -22,13 +22,20 @@ object IptvRepository {
         .followRedirects(true)
         .build()
 
+    // Raw parsed lists (all groups)
+    var rawLive: List<MediaItemModel> = emptyList()
+    var rawVod: List<MediaItemModel> = emptyList()
+    var rawSeries: List<MediaItemModel> = emptyList()
+
+    // Filtered active lists (only chosen groups)
     var liveItems: List<MediaItemModel> = emptyList()
     var vodItems: List<MediaItemModel> = emptyList()
     var seriesItems: List<MediaItemModel> = emptyList()
+
     var epgMap: Map<String, EpgList> = emptyMap()
 
-    // Safety cap so app never OOMs on gigantic M3U/Xtream playlists
-    private const val MAX_ITEMS = 20000
+    private const val MAX_LIVE = 15000
+    private const val MAX_VOD = 15000
 
     suspend fun loadAllContent(config: PortalConfig): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
@@ -38,32 +45,42 @@ object IptvRepository {
                     return@withContext Result.failure(Exception("Enter Server URL, Username, and Password"))
                 }
                 val base = "$server/player_api.php?username=${config.username}&password=${config.password}"
-                liveItems = fetchXtreamStreams(config.copy(serverUrl = server), "$base&action=get_live_streams", ContentType.LIVE)
-                vodItems = fetchXtreamStreams(config.copy(serverUrl = server), "$base&action=get_vod_streams", ContentType.VOD)
-                seriesItems = fetchXtreamStreams(config.copy(serverUrl = server), "$base&action=get_series", ContentType.SERIES)
-
-                if (liveItems.isEmpty() && vodItems.isEmpty() && seriesItems.isEmpty()) {
+                rawLive = fetchXtreamStreams(config.copy(serverUrl = server), "$base&action=get_live_streams", ContentType.LIVE)
+                rawVod = fetchXtreamStreams(config.copy(serverUrl = server), "$base&action=get_vod_streams", ContentType.VOD)
+                rawSeries = fetchXtreamStreams(config.copy(serverUrl = server), "$base&action=get_series", ContentType.SERIES)
+                if (rawLive.isEmpty() && rawVod.isEmpty() && rawSeries.isEmpty()) {
                     return@withContext Result.failure(Exception("No channels found. Check your Xtream login."))
                 }
-                epgMap = emptyMap()
             } else {
                 val m3u = normalizeUrl(config.m3uUrl)
-                if (m3u.isBlank()) {
-                    return@withContext Result.failure(Exception("Please enter a valid M3U URL"))
-                }
+                if (m3u.isBlank()) return@withContext Result.failure(Exception("Please enter a valid M3U URL"))
                 val parsed = fetchM3uStream(m3u)
-                if (parsed.isEmpty()) {
-                    return@withContext Result.failure(Exception("No channels loaded from M3U link"))
-                }
-                liveItems = parsed.filter { it.type == ContentType.LIVE }
-                vodItems = parsed.filter { it.type == ContentType.VOD }
-                seriesItems = parsed.filter { it.type == ContentType.SERIES }
-                epgMap = emptyMap()
+                if (parsed.isEmpty()) return@withContext Result.failure(Exception("No channels loaded from M3U link"))
+                rawLive = parsed.filter { it.type == ContentType.LIVE }
+                rawVod = parsed.filter { it.type == ContentType.VOD }
+                rawSeries = parsed.filter { it.type == ContentType.SERIES }
             }
+            applyGroupFilter(emptySet()) // default: keep all until user picks
             Result.success(true)
         } catch (t: Throwable) {
             Result.failure(Exception(t.message ?: "Failed to load playlist"))
         }
+    }
+
+    fun getAllLiveGroups(): List<String> =
+        rawLive.map { it.category.ifBlank { "General" } }.distinct().sorted()
+
+    fun getAllVodGroups(): List<String> =
+        rawVod.map { it.category.ifBlank { "General" } }.distinct().sorted()
+
+    fun getAllSeriesGroups(): List<String> =
+        rawSeries.map { it.category.ifBlank { "General" } }.distinct().sorted()
+
+    fun applyGroupFilter(selectedLiveGroups: Set<String>) {
+        liveItems = if (selectedLiveGroups.isEmpty()) rawLive
+        else rawLive.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
+        vodItems = rawVod
+        seriesItems = rawSeries
     }
 
     private fun normalizeUrl(raw: String): String {
@@ -78,36 +95,24 @@ object IptvRepository {
             if (!resp.isSuccessful) return emptyList()
             val body = resp.body?.string() ?: return emptyList()
             if (!body.trimStart().startsWith("[")) return emptyList()
-
             val arr = JSONArray(body)
-            val maxToRead = minOf(arr.length(), MAX_ITEMS)
-            val rawList = ArrayList<MediaItemModel>(maxToRead)
-
-            for (i in 0 until maxToRead) {
+            val cap = if (type == ContentType.LIVE) MAX_LIVE else MAX_VOD
+            val count = minOf(arr.length(), cap)
+            val rawList = ArrayList<MediaItemModel>(count)
+            for (i in 0 until count) {
                 val obj = arr.getJSONObject(i)
                 val name = obj.optString("name", "Unknown")
                 val cat = obj.optString("category_name", obj.optString("category_id", "General"))
                 val logo = obj.optString("stream_icon", obj.optString("cover", ""))
                 val epgId = obj.optString("epg_channel_id", "")
-
                 val streamUrl = when (type) {
-                    ContentType.LIVE -> {
-                        val id = obj.optString("stream_id")
-                        "${config.serverUrl}/live/${config.username}/${config.password}/$id.ts"
-                    }
-                    ContentType.VOD -> {
-                        val id = obj.optString("stream_id")
-                        val ext = obj.optString("container_extension", "mp4")
-                        "${config.serverUrl}/movie/${config.username}/${config.password}/$id.$ext"
-                    }
-                    ContentType.SERIES -> {
-                        val id = obj.optString("series_id")
-                        "${config.serverUrl}/series/${config.username}/${config.password}/$id.mp4"
-                    }
+                    ContentType.LIVE -> "${config.serverUrl}/live/${config.username}/${config.password}/${obj.optString("stream_id")}.ts"
+                    ContentType.VOD -> "${config.serverUrl}/movie/${config.username}/${config.password}/${obj.optString("stream_id")}.${obj.optString("container_extension", "mp4")}"
+                    ContentType.SERIES -> "${config.serverUrl}/series/${config.username}/${config.password}/${obj.optString("series_id")}.mp4"
                 }
                 rawList.add(MediaItemModel(i.toString(), name, cat, streamUrl, logo, type, epgId))
             }
-            return if (type == ContentType.LIVE) mergeFailoverVariants(rawList) else rawList
+            return rawList
         }
     }
 
@@ -116,16 +121,14 @@ object IptvRepository {
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val stream = resp.body?.byteStream() ?: return emptyList()
-
             val items = mutableListOf<MediaItemModel>()
             var currentName = "Channel"
             var currentGroup = "General"
             var currentLogo = ""
             var currentEpg = ""
-
             BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
                 for (line in lines) {
-                    if (items.size >= MAX_ITEMS) break
+                    if (items.size >= MAX_LIVE + MAX_VOD) break
                     val trimmed = line.trim()
                     if (trimmed.startsWith("#EXTINF:")) {
                         currentName = trimmed.substringAfterLast(",").trim().ifBlank { "Channel" }
@@ -139,21 +142,11 @@ object IptvRepository {
                             lower.contains("/series/") -> ContentType.SERIES
                             else -> ContentType.LIVE
                         }
-                        items.add(
-                            MediaItemModel(
-                                id = items.size.toString(),
-                                name = currentName,
-                                category = currentGroup,
-                                streamUrl = trimmed,
-                                logoUrl = currentLogo,
-                                type = type,
-                                epgChannelId = currentEpg
-                            )
-                        )
+                        items.add(MediaItemModel(items.size.toString(), currentName, currentGroup, trimmed, currentLogo, type, currentEpg))
                     }
                 }
             }
-            return mergeFailoverVariants(items)
+            return items
         }
     }
 
@@ -166,32 +159,7 @@ object IptvRepository {
         return if (end == -1) "" else line.substring(valStart, end)
     }
 
-    private fun mergeFailoverVariants(list: List<MediaItemModel>): List<MediaItemModel> {
-        if (list.size > 5000) return list
-        val grouped = LinkedHashMap<String, MutableList<MediaItemModel>>()
-        val tagRegex = Regex("""\b(4K|UHD|FHD|HD|SD|HEVC|H265|BACKUP)\b""", RegexOption.IGNORE_CASE)
-        val cleanRegex = Regex("""[^A-Za-z0-9]""")
-
-        for (item in list) {
-            if (item.type != ContentType.LIVE) {
-                grouped[item.id] = mutableListOf(item)
-                continue
-            }
-            val cleanKey = item.name.replace(tagRegex, "").replace(cleanRegex, "").lowercase()
-            grouped.getOrPut(cleanKey.ifBlank { item.name }) { mutableListOf() }.add(item)
-        }
-        return grouped.values.map { variants ->
-            val primary = variants.first()
-            if (variants.size > 1) primary.copy(fallbackUrls = variants.drop(1).map { it.streamUrl }) else primary
-        }
-    }
-
     fun getNowAndNext(channelId: String): Pair<String, String> {
-        if (channelId.isBlank() || epgMap.isEmpty()) return "Live Broadcast" to ""
-        val programs = epgMap[channelId] ?: return "Live Broadcast" to ""
-        val now = System.currentTimeMillis()
-        val currentIdx = programs.indexOfFirst { now in it.startTimeMs..it.endTimeMs }
-        if (currentIdx == -1) return "Live Broadcast" to ""
-        return programs[currentIdx].title to (programs.getOrNull(currentIdx + 1)?.title?.let { "Next: $it" } ?: "")
+        return "Live Broadcast" to ""
     }
 }
