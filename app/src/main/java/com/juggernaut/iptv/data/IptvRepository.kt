@@ -78,6 +78,8 @@
         }
     }
 
+       class EpgList : ArrayList<EpgProgram>()
+
     private fun loadEpgStream(url: String) {
         val req = Request.Builder().url(url).header("User-Agent", "JuggernautIPTV/1.0").build()
         client.newCall(req).execute().use { resp ->
@@ -88,7 +90,7 @@
             val parser = factory.newPullParser()
             parser.setInput(stream, "UTF-8")
 
-            val tempMap = HashMap<String, MutableList<EpgProgram>>()
+            val tempMap = HashMap<String, EpgList>()
             val fmt = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
 
             var eventType = parser.eventType
@@ -102,6 +104,37 @@
                 if (eventType == XmlPullParser.START_TAG) {
                     when (parser.name) {
                         "programme" -> {
+                            channelId = parser.getAttributeValue(null, "channel") ?: ""
+                            startMs = runCatching { fmt.parse(parser.getAttributeValue(null, "start") ?: "")?.time ?: 0L }.getOrDefault(0L)
+                            endMs = runCatching { fmt.parse(parser.getAttributeValue(null, "stop") ?: "")?.time ?: 0L }.getOrDefault(0L)
+                            title = ""
+                            desc = ""
+                        }
+                        "title" -> title = runCatching { parser.nextText() }.getOrDefault("")
+                        "desc" -> desc = runCatching { parser.nextText() }.getOrDefault("")
+                    }
+                } else if (eventType == XmlPullParser.END_TAG && parser.name == "programme" && channelId.isNotBlank()) {
+                    tempMap.getOrPut(channelId) { EpgList() }
+                        .add(EpgProgram(channelId, title, desc, startMs, endMs))
+                }
+                eventType = parser.next()
+            }
+            epgMap = tempMap
+        }
+    }
+
+    fun getNowAndNext(channelId: String): Pair<String, String> {
+        if (channelId.isBlank()) return "Live Broadcast" to ""
+        val programs = epgMap[channelId] ?: return "Live Broadcast" to ""
+        val now = System.currentTimeMillis()
+        val currentIdx = programs.indexOfFirst { now in it.startTimeMs..it.endTimeMs }
+        if (currentIdx == -1) return "Live Broadcast" to ""
+        val current = programs[currentIdx].title
+        val next = programs.getOrNull(currentIdx + 1)?.title?.let { "Next: $it" } ?: ""
+        return current to next
+    }
+}
+
                             channelId = parser.getAttributeValue(null, "channel") ?: ""
                             startMs = runCatching { fmt.parse(parser.getAttributeValue(null, "start") ?: "")?.time ?: 0L }.getOrDefault(0L)
                             endMs = runCatching { fmt.parse(parser.getAttributeValue(null, "stop") ?: "")?.time ?: 0L }.getOrDefault(0L)
