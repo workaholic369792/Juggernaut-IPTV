@@ -8,6 +8,7 @@ import androidx.lifecycle.lifecycleScope
 import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
 import com.juggernaut.iptv.databinding.ActivityLoginBinding
+import com.juggernaut.iptv.model.ContentType
 import com.juggernaut.iptv.model.PortalConfig
 import com.juggernaut.iptv.network.LocalCompanionServer
 import kotlinx.coroutines.launch
@@ -26,12 +27,15 @@ class LoginActivity : AppCompatActivity() {
 
         prefs.getPortal()?.let { saved ->
             if (intent.getBooleanExtra("EDIT_PORTAL", false).not()) {
-                val alreadyLoaded = IptvRepository.liveItems.isNotEmpty() ||
-                        IptvRepository.vodItems.isNotEmpty() ||
-                        IptvRepository.seriesItems.isNotEmpty()
-
+                val alreadyLoaded = IptvRepository.rawLive.isNotEmpty()
                 if (alreadyLoaded) {
-                    startActivity(Intent(this@LoginActivity, HomeActivity::class.java))
+                    val savedGroups = prefs.getSelectedGroups(ContentType.LIVE.name)
+                    if (savedGroups.isNotEmpty()) {
+                        IptvRepository.applyGroupFilter(savedGroups)
+                        startActivity(Intent(this@LoginActivity, HomeActivity::class.java))
+                    } else {
+                        startActivity(Intent(this@LoginActivity, GroupPickerActivity::class.java))
+                    }
                     finish()
                 } else {
                     connectWithConfig(saved)
@@ -83,13 +87,14 @@ class LoginActivity : AppCompatActivity() {
 
     private fun connectWithConfig(config: PortalConfig) {
         binding.btnConnect.isEnabled = false
-        binding.tvStatus.text = "Loading Live TV, Movies & Series..."
+        binding.tvStatus.text = "Loading playlist groups..."
 
         lifecycleScope.launch {
             val result = IptvRepository.loadAllContent(config)
             if (result.isSuccess) {
                 prefs.savePortal(config)
-                startActivity(Intent(this@LoginActivity, HomeActivity::class.java))
+                // Always ask which groups to show first
+                startActivity(Intent(this@LoginActivity, GroupPickerActivity::class.java))
                 finish()
             } else {
                 binding.btnConnect.isEnabled = true
