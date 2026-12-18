@@ -117,7 +117,7 @@ internal object PlaylistFetcher {
 
     private fun attr(line: String, key: String): String {
         val k = "$key=\""
-        val s = line.indexOf(k, true)
+        val s = line.indexOf(k, 0, true)
         if (s == -1) return ""
         val vs = s + k.length
         val e = line.indexOf("\"", vs)
