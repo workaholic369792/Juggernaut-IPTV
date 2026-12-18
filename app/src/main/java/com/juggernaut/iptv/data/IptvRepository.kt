@@ -74,11 +74,7 @@ object IptvRepository {
     private fun normalizeUrl(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isBlank()) return ""
-        return if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
-            trimmed
-        } else {
-            "http://$trimmed"
-        }
+        return if (trimmed.contains("://")) trimmed else "http://$trimmed"
     }
 
     private fun fetchXtreamStreams(config: PortalConfig, url: String, type: ContentType): List<MediaItemModel> {
@@ -119,7 +115,6 @@ object IptvRepository {
         }
     }
 
-    // Streams M3U line-by-line so huge playlists never run out of memory
     private fun fetchM3uStream(url: String): List<MediaItemModel> {
         val req = Request.Builder().url(url).header("User-Agent", "JuggernautIPTV/1.0").build()
         client.newCall(req).execute().use { resp ->
@@ -140,7 +135,7 @@ object IptvRepository {
                         currentGroup = extractAttr(trimmed, "group-title").ifBlank { "General" }
                         currentLogo = extractAttr(trimmed, "tvg-logo")
                         currentEpg = extractAttr(trimmed, "tvg-id")
-                    } else if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+                    } else if (trimmed.startsWith("http", ignoreCase = true)) {
                         val lower = trimmed.lowercase()
                         val type = when {
                             lower.contains("/movie/") || lower.endsWith(".mkv") || lower.endsWith(".mp4") || lower.endsWith(".avi") -> ContentType.VOD
@@ -200,7 +195,6 @@ object IptvRepository {
         }
     }
 
-    // Streams XMLTV EPG directly from network stream without loading giant XML into RAM
     private fun loadEpgStream(url: String) {
         val req = Request.Builder().url(url).header("User-Agent", "JuggernautIPTV/1.0").build()
         client.newCall(req).execute().use { resp ->
@@ -210,4 +204,14 @@ object IptvRepository {
             val factory = XmlPullParserFactory.newInstance()
             val parser = factory.newPullParser()
             parser.setInput(stream, "UTF-8")
+
+            val tempMap = HashMap<String, MutableList<EpgProgram>>()
+            val fmt = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
+
+            var eventType = parser.eventType
+            var channelId = ""
+            var startMs = 0L
+            var endMs = 0L
+            var title = ""
+            var desc = ""
 
