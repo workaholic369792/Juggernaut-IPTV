@@ -43,8 +43,7 @@ class HomeActivity : AppCompatActivity() {
             setPadding(dp(28), dp(28), dp(28), dp(12))
         }
         val sv = ScrollView(this).apply {
-            isFocusable = false
-            isFocusableInTouchMode = false
+            isFocusable = false; isFocusableInTouchMode = false
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             addView(root)
         }
@@ -82,12 +81,11 @@ class HomeActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         epgRow.addView(epgTv)
+        val epgBtnBg = GradientDrawable().apply { setColor(Color.parseColor("#22D3EE")); cornerRadius = dp(14).toFloat() }
         val epgBtn = TextView(this).apply {
             text = "🔄 Refresh EPG"; textSize = 13f; setTextColor(Color.BLACK); setTypeface(null, Typeface.BOLD)
-            val bg = GradientDrawable().apply { setColor(Color.parseColor("#22D3EE")); cornerRadius = dp(14).toFloat() }
-            background = bg
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            tvFocus(this, bg)
+            background = epgBtnBg; setPadding(dp(16), dp(10), dp(16), dp(10))
+            tvFocus(this, epgBtnBg)
             setOnClickListener {
                 val p = prefs.getPortal() ?: return@setOnClickListener
                 epgTv.text = "EPG: Refreshing..."
@@ -160,12 +158,12 @@ class HomeActivity : AppCompatActivity() {
             TileData("📅", "TV Guide", "What's on now", "#059669", "#10B981") { startActivity(Intent(this, TvGuideActivity::class.java)) }
         ))
         root.addView(tileRow(
-            TileData("🏆", "Sports", "NFL • UFC • PFL", "#0F766E", "#14B8A6") { startActivity(Intent(this, SportsActivity::class.java)) },
+            TileData("🏆", "Sports", "NFL • NBA • UFC", "#0F766E", "#14B8A6") { startActivity(Intent(this, SportsActivity::class.java)) },
             TileData("⏺", "Recordings", "Scheduled & saved", "#BE185D", "#EC4899") { startActivity(Intent(this, RecordingsActivity::class.java)) }
         ))
         root.addView(tileRow(
             TileData("🔍", "Search", "Find anything", "#D97706", "#F59E0B") { openBrowser(ContentType.LIVE) },
-            TileData("⚙", "Groups / Portal", "Channels & login", "#334155", "#475569") { startActivity(Intent(this, GroupPickerActivity::class.java)) }
+            TileData("⚙", "Portals", "Add / switch playlist", "#334155", "#475569") { startActivity(Intent(this, PortalManagerActivity::class.java)) }
         ))
 
         val favUrls = prefs.getFavourites()
@@ -184,9 +182,7 @@ class HomeActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28) }
         }
         listOf("🏠 Home", "📺 Live", "🏆 Sports", "📅 Guide", "⚙ Portal").forEachIndexed { i, lbl ->
-            val navBg = GradientDrawable().apply {
-                setColor(Color.TRANSPARENT); cornerRadius = dp(18).toFloat(); setStroke(0, Color.TRANSPARENT)
-            }
+            val navBg = GradientDrawable().apply { setColor(Color.TRANSPARENT); cornerRadius = dp(18).toFloat(); setStroke(0, Color.TRANSPARENT) }
             val navItem = TextView(this).apply {
                 text = lbl; textSize = 14f
                 setTextColor(if (i == 0) Color.parseColor("#22D3EE") else Color.parseColor("#94A3B8"))
@@ -198,7 +194,7 @@ class HomeActivity : AppCompatActivity() {
                         1 -> openBrowser(ContentType.LIVE)
                         2 -> startActivity(Intent(this@HomeActivity, SportsActivity::class.java))
                         3 -> startActivity(Intent(this@HomeActivity, TvGuideActivity::class.java))
-                        4 -> startActivity(Intent(this@HomeActivity, LoginActivity::class.java).putExtra("EDIT_PORTAL", true))
+                        4 -> startActivity(Intent(this@HomeActivity, PortalManagerActivity::class.java))
                     }
                 }
             }
@@ -210,15 +206,10 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun tvFocus(v: View, bg: GradientDrawable) {
-        v.isFocusable = true
-        v.isFocusableInTouchMode = false
+        v.isFocusable = true; v.isFocusableInTouchMode = false
         v.setOnFocusChangeListener { view, hasFocus ->
-            bg.setStroke(if (hasFocus) dp(6) else dp(2), if (hasFocus) Color.WHITE else Color.parseColor("#334155"))
-            view.animate()
-                .scaleX(if (hasFocus) 1.06f else 1f)
-                .scaleY(if (hasFocus) 1.06f else 1f)
-                .setDuration(100)
-                .start()
+            bg.setStroke(dp(if (hasFocus) 6 else 2), if (hasFocus) Color.WHITE else Color.parseColor("#334155"))
+            view.animate().scaleX(if (hasFocus) 1.06f else 1f).scaleY(if (hasFocus) 1.06f else 1f).setDuration(100).start()
             view.alpha = if (hasFocus) 1f else 0.88f
         }
     }
@@ -238,8 +229,7 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun tileRow(l: TileData, r: TileData) = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        setPadding(0, dp(16), 0, 0)
+        orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(16), 0, 0)
         addView(makeTile(l, true)); addView(makeTile(r, false))
     }
 
