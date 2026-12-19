@@ -31,7 +31,7 @@ object SportsFetcher {
 
     private const val KEY = "123"
     private const val UFC_ID = "4443"
-    private const val PFL_NAME = "Professional Fighters League"
+    private const val PFL_ID = "5430"
 
     data class WeekRange(val header: String, val espnParam: String)
 
@@ -55,7 +55,7 @@ object SportsFetcher {
         val list = when (league.uppercase()) {
             "NFL" -> fetchEspnWeek("football/nfl", range.espnParam, "NFL")
             "UFC" -> fetchMma(UFC_ID, "UFC")
-            "PFL" -> fetchMma(resolvePflId(), "PFL")
+            "PFL" -> fetchMma(PFL_ID, "PFL")
             else -> emptyList()
         }
         list.sortedBy { it.startMs }
@@ -81,7 +81,6 @@ object SportsFetcher {
     }
 
     private fun fetchEspnDay(path: String, date: String, league: String): List<SportsEvent> {
-        // Use site.web.api.espn.com — the standard site.api.espn.com is often blocked on mobile
         val url = "https://site.web.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$date"
         val root = fetchJson(url) ?: return emptyList()
         val arr = root.optJSONArray("events") ?: return emptyList()
@@ -135,18 +134,6 @@ object SportsFetcher {
             JSONObject(b)
         }
     } catch (_: Throwable) { null }
-
-    private fun resolvePflId(): String {
-        val root = fetchJson("https://www.thesportsdb.com/api/v1/json/$KEY/search_all_leagues.php?s=Fighting") ?: return ""
-        val arr = root.optJSONArray("leagues") ?: return ""
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("strLeague", "").equals(PFL_NAME, true)) {
-                return o.optString("idLeague", "")
-            }
-        }
-        return ""
-    }
 
     private fun fetchMma(id: String, league: String): List<SportsEvent> {
         if (id.isBlank()) return emptyList()
