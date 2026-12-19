@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
@@ -41,16 +40,25 @@ class TvGuideActivity : AppCompatActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b); prefs = PrefsManager(this)
         channels = if (IptvRepository.liveItems.isNotEmpty()) IptvRepository.liveItems else IptvRepository.rawLive
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#070B12")); setPadding(dp(16), dp(10), dp(16), dp(8)) }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#070B12"))
+            setPadding(dp(16), dp(10), dp(16), dp(8))
+        }
 
         previewBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; visibility = View.GONE
-            background = GradientDrawable().apply { setColor(Color.BLACK); setStroke(dp(2), Color.parseColor("#22D3EE")); cornerRadius = dp(12).toFloat() }
+            background = GradientDrawable().apply {
+                setColor(Color.BLACK); setStroke(dp(2), Color.parseColor("#22D3EE")); cornerRadius = dp(12).toFloat()
+            }
             layoutParams = LinearLayout.LayoutParams(-1, dp(160)).apply { bottomMargin = dp(6) }
             setOnClickListener { inlineItem?.let { openFull(it) } }
         }
         val pFrame = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
-        previewView = PlayerView(this).apply { layoutParams = FrameLayout.LayoutParams(-1, -1); setOnClickListener { inlineItem?.let { openFull(it) } } }
+        previewView = PlayerView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(-1, -1)
+            setOnClickListener { inlineItem?.let { openFull(it) } }
+        }
         pFrame.addView(previewView)
         val hint = TextView(this).apply {
             text = "⛶ Tap again for Full Screen"; textSize = 11f; setTextColor(Color.WHITE)
@@ -65,7 +73,10 @@ class TvGuideActivity : AppCompatActivity() {
         pFrame.addView(hint); previewBox?.addView(pFrame); root.addView(previewBox)
 
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(TextView(this).apply { text = "TV Guide"; textSize = 22f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD); layoutParams = LinearLayout.LayoutParams(0, -2, 1f) })
+        top.addView(TextView(this).apply {
+            text = "TV Guide"; textSize = 22f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        })
         top.addView(btn("🔍") { showSearch() }); top.addView(btn("<") { dayOff--; rebuild() })
         top.addView(btn("◎") { dayOff = 0; rebuild(); scrollNow() }); top.addView(btn(">") { dayOff++; rebuild() })
         root.addView(top)
@@ -75,58 +86,91 @@ class TvGuideActivity : AppCompatActivity() {
         llDates = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         root.addView(hWrap(llDates))
 
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) } }
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) }
+        }
 
-        val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(dp(leftW), -1) }
+        // Left fixed channel column
+        val leftCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(dp(leftW), -1)
+        }
         leftCol.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(dp(leftW), dp(rulerH)) })
         llLeft = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        svLeft = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(llLeft) }
+        svLeft = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(dp(leftW), 0, 1f)
+            addView(llLeft)
+        }
         leftCol.addView(svLeft)
         grid.addView(leftCol)
 
+        // Right timeline
         val rightCol = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(0, -1, 1f) }
         hScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val totalW = dp((24 * 60 * dpMin).toInt())
-        val timeline = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = FrameLayout.LayoutParams(totalW, -1) }
+        val timeline = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(totalW, -1)
+        }
         timeline.addView(TimeRulerView(this, dpMin), LinearLayout.LayoutParams(totalW, dp(rulerH)))
-        llRight = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(totalW, -2) }
-        svRight = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(llRight) }
+        llRight = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(totalW, -2)
+        }
+        svRight = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(totalW, 0, 1f)
+            addView(llRight)
+        }
         timeline.addView(svRight)
+
         val holder = FrameLayout(this).apply { layoutParams = FrameLayout.LayoutParams(totalW, -1) }
         holder.addView(timeline)
-        nowLine = View(this).apply { background = GradientDrawable().apply { setColor(Color.parseColor("#22D3EE")) }; layoutParams = FrameLayout.LayoutParams(dp(2), -1).apply { gravity = Gravity.TOP or Gravity.START } }
-        holder.addView(nowLine); hScroll.addView(holder); rightCol.addView(hScroll); grid.addView(rightCol); root.addView(grid)
+        nowLine = View(this).apply {
+            background = GradientDrawable().apply { setColor(Color.parseColor("#22D3EE")) }
+            layoutParams = FrameLayout.LayoutParams(dp(2), -1).apply { gravity = Gravity.TOP or Gravity.START }
+        }
+        holder.addView(nowLine)
+        hScroll.addView(holder)
+        rightCol.addView(hScroll)
+        grid.addView(rightCol)
+        root.addView(grid)
         setContentView(root)
 
-        // Sync vertical scrolling between channel column and timeline
+        // Sync left and right vertical scrolling + auto-load more
         svLeft.setOnScrollChangeListener { _, _, y, _, _ ->
             if (!syncing) {
-                syncing = true
-                svRight.scrollTo(svRight.scrollX, y)
-                syncing = false
+                syncing = true; svRight.scrollTo(svRight.scrollX, y); syncing = false
             }
-            val child = svLeft.getChildAt(0)
-            if (child != null && !loadingMore && limit < filteredCount &&
-                y >= child.height - svLeft.height - dp(150)) {
-                loadingMore = true
-                limit += 60
-                buildRows()
-                svLeft.post {
-                    svLeft.scrollTo(0, y)
-                    svRight.scrollTo(svRight.scrollX, y)
-                    loadingMore = false
-                }
-            }
+            maybeLoadMore(y, svLeft)
         }
         svRight.setOnScrollChangeListener { _, _, y, _, _ ->
             if (!syncing) {
-                syncing = true
-                svLeft.scrollTo(svLeft.scrollX, y)
-                syncing = false
+                syncing = true; svLeft.scrollTo(svLeft.scrollX, y); syncing = false
             }
+            maybeLoadMore(y, svRight)
         }
 
-        rebuild(); scrollNow()
+        rebuild()
+        scrollNow()
+    }
+
+    private fun maybeLoadMore(y: Int, sv: ScrollView) {
+        val child = sv.getChildAt(0) ?: return
+        if (!loadingMore && limit < filteredCount && y >= child.height - sv.height - dp(160)) {
+            loadingMore = true
+            limit += 60
+            buildRows()
+            sv.post {
+                sv.scrollTo(sv.scrollX, y)
+                syncing = true
+                if (sv === svLeft) svRight.scrollTo(svRight.scrollX, y) else svLeft.scrollTo(svLeft.scrollX, y)
+                syncing = false
+                loadingMore = false
+            }
+        }
     }
 
     private fun rebuild() { buildGroups(); buildDates(); buildRows(); updateNow() }
@@ -134,20 +178,27 @@ class TvGuideActivity : AppCompatActivity() {
     private fun buildGroups() {
         llGroups.removeAllViews()
         (listOf("ALL") + channels.map { it.category.ifBlank { "General" } }.distinct().sorted()).forEach { g ->
-            llGroups.addView(pill(if (g == "ALL") "All Groups" else g, g == group) { group = g; limit = 60; buildGroups(); buildRows() })
+            llGroups.addView(pill(if (g == "ALL") "All Groups" else g, g == group) {
+                group = g; limit = 60; buildGroups(); buildRows()
+            })
         }
     }
 
     private fun buildDates() {
         llDates.removeAllViews()
         listOf(-1 to "Yesterday", 0 to "Today", 1 to "Tomorrow").forEach { (off, label) ->
-            llDates.addView(pill(label, off == dayOff) { dayOff = off; limit = 60; buildDates(); buildRows(); updateNow(); scrollNow() })
+            llDates.addView(pill(label, off == dayOff) {
+                dayOff = off; limit = 60; buildDates(); buildRows(); updateNow(); scrollNow()
+            })
         }
     }
 
     private fun buildRows() {
         val q = query.trim().lowercase()
-        val list = channels.filter { (group == "ALL" || it.category.ifBlank { "General" } == group) && (q.isEmpty() || it.name.lowercase().contains(q)) }
+        val list = channels.filter {
+            (group == "ALL" || it.category.ifBlank { "General" } == group) &&
+                    (q.isEmpty() || it.name.lowercase().contains(q))
+        }
         filteredCount = list.size
         llLeft.removeAllViews(); llRight.removeAllViews()
         val (dStart, dEnd) = IptvRepository.getDayBounds(dayOff)
@@ -155,23 +206,30 @@ class TvGuideActivity : AppCompatActivity() {
 
         list.take(limit).forEach { item ->
             llLeft.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(4), dp(3), dp(4), dp(3))
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), dp(3), dp(4), dp(3))
                 layoutParams = LinearLayout.LayoutParams(dp(leftW), dp(rowH))
-                background = GradientDrawable().apply { setColor(Color.parseColor("#0A101A")); setStroke(dp(1), Color.parseColor("#162033")) }
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#0A101A")); setStroke(dp(1), Color.parseColor("#162033"))
+                }
                 addView(TextView(this@TvGuideActivity).apply {
-                    text = item.name.substringAfter(":").trim().take(2).uppercase(); textSize = 11f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                    text = item.name.substringAfter(":").trim().take(2).uppercase()
+                    textSize = 11f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
                     background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = dp(6).toFloat() }
                     layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { rightMargin = dp(6) }
                 })
                 addView(TextView(this@TvGuideActivity).apply {
-                    text = item.name; textSize = 11f; setTextColor(Color.WHITE); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                    text = item.name; textSize = 11f; setTextColor(Color.WHITE)
+                    maxLines = 2; ellipsize = TextUtils.TruncateAt.END
                     layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
                 })
             })
 
             val row = FrameLayout(this).apply {
                 layoutParams = LinearLayout.LayoutParams(totalW, dp(rowH))
-                background = GradientDrawable().apply { setColor(Color.parseColor("#070B12")); setStroke(dp(1), Color.parseColor("#101827")) }
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#070B12")); setStroke(dp(1), Color.parseColor("#101827"))
+                }
             }
             IptvRepository.getProgramsForChannel(item, dStart, dEnd).forEach { p ->
                 val sMin = ((p.startMs - dStart) / 60_000.0).coerceIn(0.0, 1440.0)
@@ -181,7 +239,8 @@ class TvGuideActivity : AppCompatActivity() {
                 val sf = SimpleDateFormat("h:mm a", Locale.US)
                 val block = TextView(this).apply {
                     text = "${p.title}\n${sf.format(Date(p.startMs))} – ${sf.format(Date(p.endMs))}"
-                    textSize = 10f; setTextColor(Color.WHITE); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                    textSize = 10f; setTextColor(Color.WHITE); maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
                     setPadding(dp(4), dp(3), dp(3), dp(2))
                     background = GradientDrawable().apply {
                         setColor(if (isNow) Color.parseColor("#122D42") else Color.parseColor("#121B29"))
@@ -219,7 +278,12 @@ class TvGuideActivity : AppCompatActivity() {
         })
     }
 
-    override fun onResume() { super.onResume(); if (inlineItem != null) { player?.pause(); inlineItem = null; previewBox?.visibility = View.GONE } }
+    override fun onResume() {
+        super.onResume()
+        if (inlineItem != null) {
+            player?.pause(); inlineItem = null; previewBox?.visibility = View.GONE
+        }
+    }
     override fun onStop() { super.onStop(); player?.pause() }
     override fun onDestroy() { player?.release(); player = null; super.onDestroy() }
 
@@ -239,7 +303,8 @@ class TvGuideActivity : AppCompatActivity() {
     }
 
     private fun record(item: MediaItemModel, p: IptvRepository.GuideProgram) {
-        val now = System.currentTimeMillis(); val s = maxOf(now, p.startMs); val e = if (p.endMs > s) p.endMs else s + 3600_000L
+        val now = System.currentTimeMillis(); val s = maxOf(now, p.startMs)
+        val e = if (p.endMs > s) p.endMs else s + 3600_000L
         RecordingManager.scheduleRecording(this, ScheduledRecording("rec_$now", "${item.name} - ${p.title}", item.streamUrl, s, e, if (s <= now + 2000) "RECORDING" else "SCHEDULED"))
         Toast.makeText(this, "Scheduled: ${p.title}", Toast.LENGTH_SHORT).show()
     }
@@ -253,8 +318,12 @@ class TvGuideActivity : AppCompatActivity() {
 
     private fun pill(l: String, a: Boolean, c: () -> Unit) = TextView(this).apply {
         text = l; textSize = 12f; setTextColor(if (a) Color.WHITE else Color.parseColor("#94A3B8"))
-        background = GradientDrawable().apply { setColor(if (a) Color.parseColor("#0E3A4A") else Color.parseColor("#111827")); setStroke(dp(1), Color.parseColor("#22D3EE")); cornerRadius = dp(14).toFloat() }
-        setPadding(dp(12), dp(6), dp(12), dp(6)); layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
+        background = GradientDrawable().apply {
+            setColor(if (a) Color.parseColor("#0E3A4A") else Color.parseColor("#111827"))
+            setStroke(dp(1), Color.parseColor("#22D3EE")); cornerRadius = dp(14).toFloat()
+        }
+        setPadding(dp(12), dp(6), dp(12), dp(6))
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) }
         setOnClickListener { c() }
     }
 
@@ -264,6 +333,8 @@ class TvGuideActivity : AppCompatActivity() {
         setPadding(dp(10), dp(6), dp(10), dp(6)); setOnClickListener { c() }
     }
 
-    private fun hWrap(v: View) = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(v) }
+    private fun hWrap(v: View) = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false; addView(v)
+    }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 }
