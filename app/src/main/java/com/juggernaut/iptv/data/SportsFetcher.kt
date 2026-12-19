@@ -32,8 +32,6 @@ object SportsFetcher {
 
     private const val TSDB_KEY = "123"
     private const val TSDB_UFC_ID = "4443"
-    // PFL is listed on TheSportsDB as "Professional Fighters League"
-    // We query by league name to resolve the numeric ID at runtime.
     private const val TSDB_PFL_NAME = "Professional Fighters League"
 
     data class WeekRange(val header: String, val espnParam: String)
@@ -149,7 +147,6 @@ object SportsFetcher {
         return "MMA"
     }
 
-    // --- ESPN NFL fetcher (unchanged) ---
     private fun fetchJson(url: String): JSONObject? {
         return try {
             val req = Request.Builder().url(url).header("User-Agent", "Juggernaut/3.0").build()
@@ -182,16 +179,27 @@ object SportsFetcher {
             val startMs = parseIso(dateRaw, isoFmt, isoFmtSec)
             val comp = ev.optJSONArray("competitions")?.optJSONObject(0)
             val competitors = comp?.optJSONArray("competitors")
-            var leftCode = "AW"; var rightCode = "HM"; var scoreText = "VS"
+            var leftCode = "AW"
+            var rightCode = "HM"
+            var scoreText = "VS"
             val state = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("state") ?: "pre"
             val detail = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("shortDetail") ?: ""
+
             if (competitors != null && competitors.length() >= 2) {
-                val c0 = competitors.optJSONObject(0); val c1 = competitors.optJSONObject(1)
-                leftCode = c0?.optJSONObject("team")?.optString("abbreviation", "AW").take(3).uppercase()
-                rightCode = c1?.optJSONObject("team")?.optString("abbreviation", "HM").take(3).uppercase()
-                val s0 = c0?.optString("score", "") ?: ""; val s1 = c1?.optString("score", "") ?: ""
+                val c0 = competitors.optJSONObject(0)
+                val c1 = competitors.optJSONObject(1)
+
+                val abbr0 = c0?.optJSONObject("team")?.optString("abbreviation", "").orEmpty()
+                val abbr1 = c1?.optJSONObject("team")?.optString("abbreviation", "").orEmpty()
+
+                leftCode = abbr0.ifBlank { "AW" }.take(3).uppercase()
+                rightCode = abbr1.ifBlank { "HM" }.take(3).uppercase()
+
+                val s0 = c0?.optString("score", "").orEmpty()
+                val s1 = c1?.optString("score", "").orEmpty()
                 scoreText = if (s0.isNotBlank() && s1.isNotBlank() && state != "pre") "$s0 : $s1" else "VS"
             }
+
             val dateHeader = if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming"
             val timeText = when {
                 state == "in" && detail.isNotBlank() -> "LIVE • $detail"
