@@ -45,7 +45,10 @@
             android:name=".ui.GroupPickerActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape" />
-
+        <activity
+             android:name=".ui.PortalManagerActivity"
+             android:exported="false"
+             android:screenOrientation="sensorLandscape" />
         <activity
             android:name=".ui.HomeActivity"
             android:exported="false"
