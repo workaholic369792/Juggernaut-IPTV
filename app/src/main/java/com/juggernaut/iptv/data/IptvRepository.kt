@@ -61,27 +61,18 @@ object IptvRepository {
     suspend fun reloadEpgOnly(config: PortalConfig): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val epgUrl = PlaylistFetcher.resolveEpgUrl(config, detectedEpgUrl)
         if (epgUrl.isBlank()) {
-            epgStatusText = "Built-in guide active"
+            epgStatusText = "No EPG URL found — built-in guide active"
             return@withContext false to epgStatusText
         }
         epgStatusText = "Refreshing EPG..."
-        val active = liveItems.ifEmpty { rawLive }
-        val allowed = HashSet<String>()
-        active.forEach {
-            if (it.epgChannelId.isNotBlank()) allowed.add(it.epgChannelId.lowercase())
-            if (it.name.isNotBlank()) {
-                allowed.add(it.name.lowercase())
-                val short = it.name.substringAfter(":").trim()
-                if (short.isNotBlank()) allowed.add(short.lowercase())
-            }
-        }
-        val res = runCatching { PlaylistFetcher.loadEpg(epgUrl, allowed) }.getOrNull()
+        val (res, msg) = runCatching { PlaylistFetcher.loadEpg(epgUrl) }
+            .getOrElse { null to "EPG error: ${it.message ?: "failed"}" }
         if (res != null) {
             epgMap = res
-            epgStatusText = "EPG updated: ${res.values.sumOf { it.size }} programs"
+            epgStatusText = msg
             true to epgStatusText
         } else {
-            epgStatusText = "EPG unavailable — built-in guide active"
+            epgStatusText = msg
             false to epgStatusText
         }
     }
