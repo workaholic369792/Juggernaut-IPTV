@@ -49,7 +49,10 @@ class SportsActivity : AppCompatActivity() {
         root.addView(tvRange)
 
         val r1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        r1.addView(weekBtn("‹ Previous") { weekOffset--; load() })
+        r1.addView(weekBtn("‹ Previous") {
+            if (weekOffset > 0) { weekOffset--; load() }
+            else Toast.makeText(this, "Past dates hidden — only current & upcoming", Toast.LENGTH_SHORT).show()
+        })
         r1.addView(weekBtn("This week") { weekOffset = 0; load() })
         r1.addView(weekBtn("Next ›") { weekOffset++; load() })
         root.addView(r1)
@@ -107,7 +110,7 @@ class SportsActivity : AppCompatActivity() {
                 background = bg; setPadding(dp(16), dp(10), dp(16), dp(10))
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
                 tvFocus(this, bg)
-                setOnClickListener { league = key; buildTabs(); load() }
+                setOnClickListener { league = key; weekOffset = 0; buildTabs(); load() }
             }
             llTabs.addView(tab)
         }
@@ -119,7 +122,7 @@ class SportsActivity : AppCompatActivity() {
         llList.removeAllViews()
         lifecycleScope.launch {
             events = SportsFetcher.fetch(league, weekOffset)
-            tvStatus.text = if (events.isEmpty()) "No $league events found" else "${events.size} $league events"
+            tvStatus.text = if (events.isEmpty()) "No upcoming $league events" else "${events.size} $league events"
             render()
         }
     }
