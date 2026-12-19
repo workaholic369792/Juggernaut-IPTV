@@ -74,7 +74,8 @@ object GuideData {
 
     private fun buildHardcoded(item: MediaItemModel, start: Long, end: Long): List<IptvRepository.GuideProgram> {
         val titles = showPool(item.category, item.name)
-        val durations = intArrayOf(120, 180, 90, 150)
+        val durations = if (titles.any { it.contains("Movie", true) || it.contains("Film", true) })
+            intArrayOf(120, 135, 110, 150) else intArrayOf(60, 90, 60, 120)
         val seed = kotlin.math.abs(item.name.hashCode())
         val out = mutableListOf<IptvRepository.GuideProgram>()
         var cursor = start + ((seed % 30) + 5) * 60_000L
@@ -92,21 +93,33 @@ object GuideData {
     private fun showPool(cat: String, name: String): List<String> {
         val k = "$cat $name".lowercase()
         return when {
-            k.contains("a&e") -> listOf("Live PD", "The First 48", "Intervention", "Court Cam")
-            k.contains("abc") || k.contains("20/20") -> listOf("20/20", "Good Morning America", "World News Tonight", "PrimeTime")
-            k.contains("accu") -> listOf("AccuWeather Ahead", "Storm Watch Live", "National Forecast")
+            k.contains("hbo comedy") -> listOf("Curb Your Enthusiasm", "Barry", "Silicon Valley", "Veep", "The Righteous Gemstones", "Somebody Somewhere")
+            k.contains("hbo drama") || k.contains("hbo east") || k.contains("hbo west") || k.contains("hbo 2") ->
+                listOf("House of the Dragon", "The Last of Us", "Succession", "True Detective", "Euphoria", "The Sopranos")
+            k.contains("hbo") -> listOf("HBO Movie Premiere", "House of the Dragon", "The Last of Us", "Succession", "Dune", "True Detective")
+            k.contains("cinemax") -> listOf("Warrior", "Banshee", "Strike Back", "Cinemax Action Movie", "Late Night Feature", "The Knick")
+            k.contains("showtime") -> listOf("Yellowjackets", "Dexter", "Billions", "Homeland", "The Chi", "Showtime Feature Film")
+            k.contains("starz") -> listOf("Outlander", "Power Book II: Ghost", "BMF", "P-Valley", "The Serpent Queen", "Starz Premiere")
+            k.contains("epix") || k.contains("mgm+") -> listOf("From", "Godfather of Harlem", "Billy the Kid", "MGM+ Feature Film", "Condor")
+            k.contains("hallmark") -> listOf("Hallmark Movie Premiere", "When Calls the Heart", "The Way Home", "Christmas Movie", "Romantic Feature")
+            k.contains("tmc") || k.contains("the movie channel") -> listOf("TMC Feature Film", "Classic Movie", "Prime Time Cinema", "Indie Spotlight")
+            k.contains("paramount") -> listOf("Yellowstone", "1923", "Lawmen: Bass Reeves", "Paramount Movie", "Mayor of Kingstown")
+            k.contains("amc+") || k.contains("amc plus") -> listOf("The Walking Dead", "Better Call Saul", "Interview with the Vampire", "Dark Winds")
+            k.contains("a&e") -> listOf("Live PD", "The First 48", "Intervention", "Court Cam", "Neighborhood Wars")
+            k.contains("abc") || k.contains("20/20") -> listOf("20/20", "Good Morning America", "World News Tonight", "PrimeTime", "Shark Tank")
+            k.contains("accu") -> listOf("AccuWeather Ahead", "Storm Watch Live", "National Forecast", "Severe Weather Update")
             k.contains("amc") -> listOf("Uncle Buck", "The Wizard of Oz", "The Walking Dead", "Better Call Saul")
-            k.contains("ahc") || k.contains("heroes") -> listOf("I (Almost Got Away)", "American Heroes", "Combat Rescue")
-            k.contains("animal") -> listOf("Treehouse Masters", "The Zoo", "Wild Planet")
-            k.contains("adult swim") -> listOf("Rick and Morty", "Family Guy", "American Dad")
-            k.contains("sport") || k.contains("espn") || k.contains("ufc") ->
-                listOf("Live Sports Center", "Game Day Live", "Championship Replay")
-            k.contains("news") || k.contains("cnn") || k.contains("msnbc") ->
-                listOf("World News Now", "Breaking Headlines", "Top Stories Live")
-            k.contains("movie") || k.contains("hbo") || k.contains("tnt") ->
-                listOf("Feature Film", "Prime Time Movie", "Action Thriller")
+            k.contains("ahc") || k.contains("heroes") -> listOf("I (Almost Got Away)", "American Heroes", "Combat Rescue", "Special Ops Mission")
+            k.contains("animal") -> listOf("Treehouse Masters", "The Zoo", "Pit Bulls & Parolees", "Wild Planet")
+            k.contains("adult swim") -> listOf("Rick and Morty", "Family Guy", "American Dad", "Robot Chicken")
+            k.contains("sport") || k.contains("espn") || k.contains("ufc") || k.contains("ppv") ->
+                listOf("Live Sports Center", "Game Day Live", "Championship Replay", "Prime Time Matchup")
+            k.contains("news") || k.contains("cnn") || k.contains("msnbc") || k.contains("fox news") ->
+                listOf("World News Now", "Breaking Headlines", "Top Stories Live", "Evening News Desk")
             k.contains("kids") || k.contains("disney") || k.contains("nick") ->
-                listOf("Kids Cartoon Block", "Animated Adventures", "Family Fun Show")
+                listOf("Kids Cartoon Block", "Animated Adventures", "Family Fun Show", "Story Time")
+            k.contains("movie") || k.contains("premium") || k.contains("cinema") || k.contains("24/7") ->
+                listOf("Feature Film", "Prime Time Movie", "Action Thriller", "Classic Cinema")
             else -> listOf("Live Broadcast", "Prime Time Show", "Daily Highlights", "Evening Special")
         }
     }
