@@ -1,11 +1,13 @@
 package com.juggernaut.iptv.ui
 
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -29,6 +31,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
 class BrowserActivity : AppCompatActivity() {
 
     private lateinit var prefs: PrefsManager
@@ -36,7 +40,6 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var mediaAdapter: MediaAdapter
     private lateinit var rvItems: RecyclerView
     private lateinit var tvHeader: TextView
-    private lateinit var tvEpgStatus: TextView
 
     private var rawList: List<MediaItemModel> = emptyList()
     private var activeCategories: List<String> = emptyList()
@@ -51,12 +54,9 @@ class BrowserActivity : AppCompatActivity() {
     private var playerView: PlayerView? = null
     private var currentInline: MediaItemModel? = null
 
-    private val PAGE_SIZE = 150
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = PrefsManager(this)
-
         contentType = ContentType.valueOf(intent.getStringExtra("CONTENT_TYPE") ?: ContentType.LIVE.name)
         guideMode = intent.getBooleanExtra("GUIDE_MODE", false)
 
@@ -82,23 +82,21 @@ class BrowserActivity : AppCompatActivity() {
                 cornerRadius = dp(14).toFloat()
             }
             setPadding(dp(4), dp(4), dp(4), dp(4))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(210)
-            ).apply { bottomMargin = dp(10) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(210)).apply {
+                bottomMargin = dp(10)
+            }
             setOnClickListener { currentInline?.let { openFullScreen(it) } }
         }
+
         val frame = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            )
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         playerView = PlayerView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-            )
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setOnClickListener { currentInline?.let { openFullScreen(it) } }
         }
         frame.addView(playerView)
+
         val fullBtn = TextView(this).apply {
             text = "⛶ Tap again for Full Screen"
             textSize = 11f
@@ -109,8 +107,14 @@ class BrowserActivity : AppCompatActivity() {
             }
             setPadding(dp(10), dp(6), dp(10), dp(6))
             layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-           ).apply { gravity = Gravity.BOTTOM or Gravity.END; setMargins(dp(8), dp(8), dp(8), dp(8)) }
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.END
+                setMargins(dp(8), dp(8), dp(8), dp(8))
+            }
+            setOnClickListener { currentInline?.let { openFullScreen(it) } }
+        }
         frame.addView(fullBtn)
         playerContainer?.addView(frame)
         root.addView(playerContainer)
@@ -144,49 +148,12 @@ class BrowserActivity : AppCompatActivity() {
         topBar.addView(btnCats)
         root.addView(topBar)
 
-        val epgBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(6), 0, dp(4))
-        }
-        tvEpgStatus = TextView(this).apply {
-            text = IptvRepository.epgStatusText
-            textSize = 12f
-            setTextColor(Color.parseColor("#94A3B8"))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val btnRefreshEpg = TextView(this).apply {
-            text = "🔄 Refresh EPG"
-            textSize = 12f
-            setTextColor(Color.parseColor("#22D3EE"))
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1E293B"))
-                setStroke(dp(1), Color.parseColor("#22D3EE"))
-                cornerRadius = dp(12).toFloat()
-            }
-            isFocusable = true
-            isFocusableInTouchMode = false
-            setOnClickListener {
-                val portal = prefs.getPortal() ?: return@setOnClickListener
-                tvEpgStatus.text = "Refreshing EPG..."
-                lifecycleScope.launch {
-                    val (ok, msg) = withContext(Dispatchers.IO) { IptvRepository.reloadEpgOnly(portal) }
-                    tvEpgStatus.text = msg
-                    if (ok) mediaAdapter.notifyDataSetChanged()
-                }
-            }
-        }
-        epgBar.addView(tvEpgStatus)
-        epgBar.addView(btnRefreshEpg)
-        root.addView(epgBar)
-
         rvItems = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@BrowserActivity)
             setHasFixedSize(true)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-            ).apply { topMargin = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = dp(8)
+            }
         }
         mediaAdapter = MediaAdapter(
             mutableListOf(),
@@ -215,25 +182,19 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
-    // First tap = small inline pane. Second tap on same channel = full screen.
     private fun handleItemClick(item: MediaItemModel) {
-        if (currentInline?.streamUrl == item.streamUrl && player != null) {
-            openFullScreen(item)
-        } else {
-            playInline(item)
-        }
+        if (currentInline?.streamUrl == item.streamUrl && player != null) openFullScreen(item)
+        else playInline(item)
     }
 
     private fun playInline(item: MediaItemModel) {
         prefs.addRecentItem(item)
-        if (player == null) {
-            player = ExoPlayer.Builder(this).build()
-        }
+        if (player == null) player = ExoPlayer.Builder(this).build()
         playerView?.player = player
-        player?.let { exo ->
-            exo.setMediaItem(MediaItem.fromUri(item.streamUrl))
-            exo.prepare()
-            exo.playWhenReady = true
+        player?.apply {
+            setMediaItem(MediaItem.fromUri(item.streamUrl))
+            prepare()
+            playWhenReady = true
         }
         currentInline = item
         tvHeader.text = "▶ Preview: ${item.name}"
@@ -252,12 +213,11 @@ class BrowserActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Guide stays visible when returning; keep inline paused until tapped again
         if (currentInline != null && player != null) {
             player?.pause()
-            mediaAdapter.setPlayingUrl(null)
             currentInline = null
             playerContainer?.visibility = LinearLayout.GONE
+            mediaAdapter.setPlayingUrl(null)
         }
     }
 
@@ -265,27 +225,18 @@ class BrowserActivity : AppCompatActivity() {
         val now = System.currentTimeMillis()
         val hourMs = 3600_000L
         val nextStart = ((now / hourMs) + 1) * hourMs
-        val nextEnd = nextStart + hourMs
         val (nowShow, nextShowRaw) = IptvRepository.getNowAndNext(item.epgChannelId, item.category, item.name)
         val nextShow = nextShowRaw.removePrefix("Next:").trim().ifBlank { "Upcoming Show" }
-
         AlertDialog.Builder(this)
             .setTitle("Record • ${item.name}")
-            .setItems(arrayOf("⏺ Record Now (1 hour): $nowShow", "📅 Schedule Upcoming (1 hour): $nextShow")) { _, which ->
+            .setItems(arrayOf("⏺ Record Now: $nowShow", "📅 Schedule: $nextShow")) { _, which ->
                 val id = "rec_${System.currentTimeMillis()}"
                 if (which == 0) {
-                    RecordingManager.scheduleRecording(
-                        this,
-                        ScheduledRecording(id, "${item.name} - $nowShow", item.streamUrl, now, now + hourMs, "RECORDING")
-                    )
-                    Toast.makeText(this, "Recording started: $nowShow", Toast.LENGTH_SHORT).show()
+                    RecordingManager.scheduleRecording(this, ScheduledRecording(id, "${item.name} - $nowShow", item.streamUrl, now, now + hourMs, "RECORDING"))
                 } else {
-                    RecordingManager.scheduleRecording(
-                        this,
-                        ScheduledRecording(id, "${item.name} - $nextShow", item.streamUrl, nextStart, nextEnd, "SCHEDULED")
-                    )
-                    Toast.makeText(this, "Scheduled: $nextShow", Toast.LENGTH_SHORT).show()
+                    RecordingManager.scheduleRecording(this, ScheduledRecording(id, "${item.name} - $nextShow", item.streamUrl, nextStart, nextStart + hourMs, "SCHEDULED"))
                 }
+                Toast.makeText(this, "Recording saved", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -312,10 +263,7 @@ class BrowserActivity : AppCompatActivity() {
         val cat = selectedCategory
         filterJob = lifecycleScope.launch {
             val list = withContext(Dispatchers.Default) {
-                rawList.filter { item ->
-                    val itemCat = item.category.ifBlank { "General" }
-                    cat == "ALL" || itemCat == cat
-                }
+                rawList.filter { cat == "ALL" || it.category.ifBlank { "General" } == cat }
             }
             filteredList = list
             loadedCount = 0
@@ -326,7 +274,7 @@ class BrowserActivity : AppCompatActivity() {
 
     private fun loadNextPage() {
         if (loadedCount >= filteredList.size) return
-        val end = minOf(loadedCount + PAGE_SIZE, filteredList.size)
+        val end = minOf(loadedCount + 150, filteredList.size)
         mediaAdapter.append(filteredList.subList(loadedCount, end))
         loadedCount = end
     }
@@ -341,8 +289,6 @@ class BrowserActivity : AppCompatActivity() {
         player = null
         super.onDestroy()
     }
-
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     class MediaAdapter(
         private val items: MutableList<MediaItemModel>,
@@ -367,14 +313,13 @@ class BrowserActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor("#111827"))
-                    setStroke(dp(ctx, 1), Color.parseColor("#334155"))
-                    cornerRadius = dp(ctx, 18).toFloat()
+                    setStroke(ctx.dp(1), Color.parseColor("#334155"))
+                    cornerRadius = ctx.dp(18).toFloat()
                 }
-                setPadding(dp(ctx, 18), dp(ctx, 14), dp(ctx, 18), dp(ctx, 14))
-                layoutParams = ViewGroup.MarginLayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(ctx, 10) }
+                setPadding(ctx.dp(18), ctx.dp(14), ctx.dp(18), ctx.dp(14))
+                layoutParams = ViewGroup.MarginLayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = ctx.dp(10)
+                }
                 isFocusable = true
                 isFocusableInTouchMode = false
             }
@@ -383,8 +328,9 @@ class BrowserActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             val t = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 16f }
-            val s = TextView(ctx).apply { setTextColor(Color.parseColor("#22D3EE")); textSize = 12f; setPadding(0, dp(ctx, 4), 0, 0) }
-            textCol.addView(t); textCol.addView(s)
+            val s = TextView(ctx).apply { setTextColor(Color.parseColor("#22D3EE")); textSize = 12f; setPadding(0, ctx.dp(4), 0, 0) }
+            textCol.addView(t)
+            textCol.addView(s)
 
             val recBtn = TextView(ctx).apply {
                 text = "⏺ Record"
@@ -393,10 +339,10 @@ class BrowserActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor("#7F1D1D"))
-                    setStroke(dp(ctx, 2), Color.parseColor("#EF4444"))
-                    cornerRadius = dp(ctx, 14).toFloat()
+                    setStroke(ctx.dp(2), Color.parseColor("#EF4444"))
+                    cornerRadius = ctx.dp(14).toFloat()
                 }
-                setPadding(dp(ctx, 14), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8))
+                setPadding(ctx.dp(14), ctx.dp(8), ctx.dp(14), ctx.dp(8))
                 isFocusable = true
                 isFocusableInTouchMode = false
             }
@@ -409,7 +355,6 @@ class BrowserActivity : AppCompatActivity() {
             val item = items[position]
             val isPlaying = item.streamUrl == playingUrl
             holder.title.text = if (isPlaying) "▶ ${item.name} (tap for Full Screen)" else item.name
-
             if (item.type == ContentType.LIVE) {
                 val (nowShow, nextShow) = IptvRepository.getNowAndNext(item.epgChannelId, item.category, item.name)
                 val cleanNext = if (nextShow.startsWith("Next:", true)) nextShow else "Next: $nextShow"
@@ -430,6 +375,5 @@ class BrowserActivity : AppCompatActivity() {
             items.addAll(more)
             notifyItemRangeInserted(start, more.size)
         }
-        private fun dp(ctx: android.content.Context, v: Int) = (v * ctx.resources.displayMetrics.density).toInt()
     }
 }
