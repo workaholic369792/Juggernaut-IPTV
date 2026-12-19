@@ -77,4 +77,109 @@ object SportsFetcher {
             val cs = comp?.optJSONArray("competitors")
             var lc = "AW"; var rc = "HM"; var score = "VS"
             val st = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("state") ?: "pre"
-            val det = comp
+            val det = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("shortDetail") ?: ""
+            if (cs != null && cs.length() >= 2) {
+                val c0 = cs.optJSONObject(0); val c1 = cs.optJSONObject(1)
+                lc = (c0?.optJSONObject("team")?.optString("abbreviation") ?: "").ifBlank { "AW" }.take(3).uppercase()
+                rc = (c1?.optJSONObject("team")?.optString("abbreviation") ?: "").ifBlank { "HM" }.take(3).uppercase()
+                val s0 = c0?.optString("score") ?: ""; val s1 = c1?.optString("score") ?: ""
+                score = if (s0.isNotBlank() && s1.isNotBlank() && st != "pre") "$s0 : $s1" else "VS"
+            }
+            out.add(SportsEvent(league, name, lc, rc, if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming",
+                when { st == "in" && det.isNotBlank() -> "LIVE • $det"; st == "post" && det.isNotBlank() -> "FINAL • $det"; startMs > 0 -> timeFmt.format(Date(startMs)); else -> "" },
+                score, startMs))
+        }
+        return out
+    }
+
+    private fun fetchJson(url: String): JSONObject? = try {
+        val req = Request.Builder().url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+            .build()
+        client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) return null
+            val b = r.body?.string() ?: return null
+            if (!b.trimStart().startsWith("{")) return null
+            JSONObject(b)
+        }
+    } catch (_: Throwable) { null }
+
+    private fun resolvePflId(): String {
+        val root = fetchJson("https://www.thesportsdb.com/api/v1/json/$KEY/search_all_leagues.php?s=Fighting") ?: return ""
+        val arr = root.optJSONArray("leagues") ?: return ""
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("strLeague", "").contains("PFL", true) || o.optString("strLeague", "").contains("Professional Fighters", true))
+                return o.optString("idLeague", "")
+        }
+        return ""
+    }
+
+    private fun fetchMma(id: String, league: String): List<SportsEvent> {
+        if (id.isBlank()) return emptyList()
+        val root = fetchJson("https://www.thesportsdb.com/api/v1/json/$KEY/eventsnextleague.php?id=$id") ?: return emptyList()
+        val arr = root.optJSONArray("events") ?: return emptyList()
+        val out = mutableListOf<SportsEvent>()
+        val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
+        val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
+        val dFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val tFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+        for (i in 0 until arr.length()) {
+            val ev = arr.optJSONObject(i) ?: continue
+            val title = ev.optString("strEvent", "MMA Event")
+            val startMs = parseDate(ev.optString("dateEvent", ""), ev.optString("strTime", ""), dFmt, tFmt)
+            out.add(SportsEvent(league, title, fighterCode(title, 0), fighterCode(title, 1),
+                if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming",
+                if (startMs > 0) timeFmt.format(Date(startMs)) else "", "VS", startMs))
+        }
+        return out
+    }
+
+    private fun fallbackMma(league: String): List<SportsEvent> {
+        val titles = if (league == "UFC") listOf(
+            "UFC Fight Night: Main Event", "UFC 315: Championship Doubleheader",
+            "UFC Fight Night: Contenders", "UFC 316: Title Fight"
+        ) else listOf(
+            "PFL World Tournament: Semifinals", "PFL Champions Series: Main Card",
+            "PFL Europe: Title Night", "PFL World Championship Finals"
+        )
+        val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
+        val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
+        val out = mutableListOf<SportsEvent>()
+        val cal = Calendar.getInstance()
+        titles.forEachIndexed { idx, title ->
+            cal.add(Calendar.DAY_OF_YEAR, if (idx == 0) 7 else 14)
+            cal.set(Calendar.HOUR_OF_DAY, 20); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0)
+            val ms = cal.timeInMillis
+            val parts = title.split(":", limit = 2)
+            val a = parts[0].trim().takeLast(2).split(" ").joinToString("") { it.take(1) }.uppercase().ifBlank { "MMA" }
+            val b = (parts.getOrNull(1) ?: "Main Card").trim().takeLast(2).split(" ").joinToString("") { it.take(1) }.uppercase().ifBlank { "VS" }
+            out.add(SportsEvent(league, title, a, b, dayFmt.format(Date(ms)), timeFmt.format(Date(ms)), "VS", ms))
+        }
+        return out
+    }
+
+    private fun fighterCode(title: String, idx: Int): String {
+        val parts = title.split("vs", "VS", ignoreCase = true)
+        if (parts.size > idx) {
+            val words = parts[idx].trim().split(" ").filter { it.isNotBlank() }
+            return words.takeLast(2).joinToString("") { it.take(1) }.uppercase().ifBlank { "MMA" }
+        }
+        return "MMA"
+    }
+
+    private fun parseDate(d: String, t: String, dFmt: SimpleDateFormat, tFmt: SimpleDateFormat): Long {
+        if (d.isBlank()) return 0L
+        return try {
+            val dt = dFmt.parse(d) ?: return 0L
+            val tm = if (t.isNotBlank()) tFmt.parse(t) else null
+            if (tm != null) Calendar.getInstance().apply { time = dt; set(Calendar.HOUR_OF_DAY, tm.hours); set(Calendar.MINUTE, tm.minutes) }.timeInMillis else dt.time
+        } catch (_: Throwable) { 0L }
+    }
+
+    private fun parseIso(raw: String, vararg fmts: SimpleDateFormat): Long {
+        if (raw.isBlank()) return 0L
+        for (f in fmts) { val t = runCatching { f.parse(raw.take(19))?.time }.getOrNull(); if (t != null) return t }
+        return 0L
+    }
+}
