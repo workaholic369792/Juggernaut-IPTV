@@ -6,6 +6,7 @@ import com.juggernaut.iptv.model.EpgProgram
 import com.juggernaut.iptv.model.MediaItemModel
 import com.juggernaut.iptv.model.PortalConfig
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import org.json.JSONArray
 import org.xmlpull.v1.XmlPullParser
@@ -20,12 +21,24 @@ internal object PlaylistFetcher {
     private const val MAX_LIVE = 15000
     private const val MAX_VOD = 8000
     private const val MAX_SERIES = 3000
-    private const val MAX_EPG_CHARS = 6_000_000
+    private const val MAX_EPG_CHARS = 4_000_000
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .followRedirects(true).build()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .build()
+
+    private fun baseReq(url: String): Request =
+        Request.Builder()
+            .url(url)
+            .header("User-Agent", "IPTVSmarters/1.0")
+            .header("Accept", "*/*")
+            .header("Connection", "close")
+            .build()
 
     fun normalizeUrl(raw: String): String {
         val t = raw.trim()
@@ -43,7 +56,7 @@ internal object PlaylistFetcher {
                 return "$s/xmltv.php?username=${config.username}&password=${config.password}"
         }
         val m3u = normalizeUrl(config.m3uUrl)
-        if (m3u.isNotBlank()) {
+        if (m3u.startsWith("http", true)) {
             val uri = Uri.parse(m3u)
             val u = uri.getQueryParameter("username")
             val p = uri.getQueryParameter("password")
@@ -54,8 +67,7 @@ internal object PlaylistFetcher {
     }
 
     fun fetchXtream(config: PortalConfig, url: String, type: ContentType): List<MediaItemModel> {
-        val req = Request.Builder().url(url).header("User-Agent", "Juggernaut/1.0").build()
-        client.newCall(req).execute().use { resp ->
+        client.newCall(baseReq(url)).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val body = resp.body?.string() ?: return emptyList()
             if (!body.trimStart().startsWith("[")) return emptyList()
@@ -79,8 +91,7 @@ internal object PlaylistFetcher {
     }
 
     fun fetchM3uStream(url: String): List<MediaItemModel> {
-        val req = Request.Builder().url(url).header("User-Agent", "Juggernaut/1.0").build()
-        client.newCall(req).execute().use { resp ->
+        client.newCall(baseReq(url)).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val stream = resp.body?.byteStream() ?: return emptyList()
             val items = mutableListOf<MediaItemModel>()
@@ -126,8 +137,7 @@ internal object PlaylistFetcher {
     }
 
     fun loadEpg(url: String): Map<String, IptvRepository.EpgList>? {
-        val req = Request.Builder().url(url).header("User-Agent", "Juggernaut/1.0").build()
-        client.newCall(req).execute().use { resp ->
+        client.newCall(baseReq(url)).execute().use { resp ->
             if (!resp.isSuccessful) return null
             val stream = resp.body?.byteStream() ?: return null
             val sb = StringBuilder()
