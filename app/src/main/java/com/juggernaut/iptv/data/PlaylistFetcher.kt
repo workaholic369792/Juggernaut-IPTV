@@ -1,6 +1,8 @@
 package com.juggernaut.iptv.data
 
 import android.net.Uri
+import android.util.JsonReader
+import android.util.JsonToken
 import com.juggernaut.iptv.model.ContentType
 import com.juggernaut.iptv.model.EpgProgram
 import com.juggernaut.iptv.model.MediaItemModel
@@ -18,10 +20,17 @@ import java.util.concurrent.TimeUnit
 
 internal object PlaylistFetcher {
     private const val MAX_LIVE = 15000
-    private const val MAX_VOD = 1500
+    private const val MAX_VOD = 2000
     private const val MAX_SERIES = 500
     private const val MAX_EPG_PROGRAMS = 150000
     private const val MAX_PER_CHANNEL = 400
+
+    private val premiumKeywords = listOf(
+        "hbo", "cinemax", "showtime", "starz", "epix", "tmc", "the movie channel",
+        "movie channel", "premium", "ppv", "24/7", "cinema", "sundance", "mgm+",
+        "paramount", "peacock", "amc+", "ifc", "tcm", "turner classic", "syfy",
+        "usa network", "fx movie", "freeform", "hallmark movies"
+    )
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -41,9 +50,15 @@ internal object PlaylistFetcher {
         return if (t.contains("://")) t else "http://$t"
     }
 
+    // Ignores M3U playlist URLs pasted into EPG field and resolves real xmltv.php
     fun resolveEpgUrl(config: PortalConfig, detected: String): String {
         val explicit = normalizeUrl(config.epgUrl)
-        if (explicit.isNotBlank()) return explicit
+        val looksLikeM3u = explicit.contains("get.php", true) ||
+                explicit.contains("type=m3u", true) ||
+                explicit.contains("output=ts", true) ||
+                explicit.endsWith(".m3u", true) ||
+                explicit.endsWith(".m3u8", true)
+        if (explicit.isNotBlank() && !looksLikeM3u) return explicit
         if (detected.isNotBlank()) return detected
         if (config.mode == "XTREAM") {
             val s = normalizeUrl(config.serverUrl)
@@ -80,6 +95,51 @@ internal object PlaylistFetcher {
         }
     }
 
+    private fun readStr(jr: JsonReader): String = when (jr.peek()) {
+        JsonToken.STRING -> jr.nextString()
+        JsonToken.NUMBER -> jr.nextString()
+        else -> { jr.skipValue(); "" }
+    }
+
+    fun fetchXtreamVod(config: PortalConfig, url: String): List<MediaItemModel> {
+        return try {
+            client.newCall(req(url)).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val reader = resp.body?.charStream() ?: return emptyList()
+                val list = ArrayList<MediaItemModel>()
+                JsonReader(reader).use { jr ->
+                    jr.beginArray()
+                    var i = 0
+                    while (jr.hasNext() && i < MAX_VOD) {
+                        jr.beginObject()
+                        var name = "Unknown"; var cat = "Movies"; var logo = ""
+                        var streamId = ""; var ext = "mp4"
+                        while (jr.hasNext()) {
+                            when (jr.nextName()) {
+                                "name" -> name = readStr(jr)
+                                "category_name" -> cat = readStr(jr)
+                                "stream_icon" -> logo = readStr(jr)
+                                "stream_id" -> streamId = readStr(jr)
+                                "container_extension" -> ext = readStr(jr).ifBlank { "mp4" }
+                                else -> jr.skipValue()
+                            }
+                        }
+                        jr.endObject()
+                        if (streamId.isNotBlank()) {
+                            val u = "${config.serverUrl}/movie/${config.username}/${config.password}/$streamId.$ext"
+                            list.add(MediaItemModel(i.toString(), name, cat, u, logo, ContentType.VOD, ""))
+                            i++
+                        }
+                    }
+                    jr.endArray()
+                }
+                list
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
     fun fetchM3uStream(url: String): List<MediaItemModel> {
         client.newCall(req(url)).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
@@ -101,9 +161,15 @@ internal object PlaylistFetcher {
                         epgId = attr(t, "tvg-id")
                     } else if (t.startsWith("http", true)) {
                         val l = t.lowercase()
+                        val g = group.lowercase()
+                        val n = name.lowercase()
+                        val combined = "$g $n"
+                        val isPremiumLive = premiumKeywords.any { combined.contains(it) }
                         val type = when {
-                            l.contains("/movie/") || l.endsWith(".mp4") || l.endsWith(".mkv") -> ContentType.VOD
                             l.contains("/series/") -> ContentType.SERIES
+                            isPremiumLive -> ContentType.LIVE
+                            l.contains("/live/") || l.endsWith(".ts") || l.contains(".m3u8") -> ContentType.LIVE
+                            l.contains("/movie/") || l.endsWith(".mp4") || l.endsWith(".mkv") || l.endsWith(".avi") -> ContentType.VOD
                             else -> ContentType.LIVE
                         }
                         if (type == ContentType.LIVE) { if (lc >= MAX_LIVE) continue; lc++ }
@@ -133,12 +199,9 @@ internal object PlaylistFetcher {
                 val stream = resp.body?.byteStream() ?: return null to "EPG empty stream"
                 val reader = BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
                 val peek = reader.readLine() ?: return null to "EPG empty"
-
-                // If the EPG URL actually returns an M3U playlist, don't parse as XML
                 if (peek.trimStart().startsWith("#EXTM3U", ignoreCase = true)) {
                     return null to "EPG URL returns M3U playlist — built-in guide active"
                 }
-
                 val parser = XmlPullParserFactory.newInstance().newPullParser()
                 parser.setInput(SanitizingReader(SequenceReader(peek, reader)))
                 val map = HashMap<String, IptvRepository.EpgList>()
@@ -214,11 +277,9 @@ internal object PlaylistFetcher {
         return 0L
     }
 
-    // Replays the already-read first line, then continues reading the rest of the stream
     private class SequenceReader(private val firstLine: String, private val reader: BufferedReader) : java.io.Reader() {
         private var pos = 0
         private var firstConsumed = false
-
         override fun read(cbuf: CharArray, off: Int, len: Int): Int {
             if (!firstConsumed) {
                 val s = firstLine + "\n"
@@ -230,9 +291,6 @@ internal object PlaylistFetcher {
             }
             return reader.read(cbuf, off, len)
         }
-
-        override fun close() {
-            reader.close()
-        }
+        override fun close() { reader.close() }
     }
 }
