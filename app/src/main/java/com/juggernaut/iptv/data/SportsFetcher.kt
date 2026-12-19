@@ -44,22 +44,83 @@ object SportsFetcher {
         val mon = cal.clone() as Calendar
         val sun = cal.clone() as Calendar
         sun.add(Calendar.DAY_OF_YEAR, 6)
-        val s1 = SimpleDateFormat("d MMM", Locale.US)
-        val y1 = SimpleDateFormat("yyyy", Locale.US)
+        val fDate = SimpleDateFormat("MM/dd/yyyy", Locale.US)
+        val header = "${fDate.format(mon.time)} – ${fDate.format(sun.time)}"
         val p1 = SimpleDateFormat("yyyyMMdd", Locale.US)
-        val header = "${s1.format(mon.time)} – ${s1.format(sun.time)} ${y1.format(sun.time)}"
         return WeekRange(header, "${p1.format(mon.time)}-${p1.format(sun.time)}")
     }
 
     suspend fun fetch(league: String, weekOffset: Int): List<SportsEvent> = withContext(Dispatchers.IO) {
         val range = getWeekRange(weekOffset)
         val list = when (league.uppercase()) {
-            "NFL" -> fetchEspn("football/nfl", range.espnParam, "NFL")
+            "NFL" -> fetchEspnWeek("football/nfl", range.espnParam, "NFL")
             "UFC" -> fetchMma(UFC_ID, "UFC")
             "PFL" -> fetchMma(resolvePflId(), "PFL")
             else -> emptyList()
         }
         list.sortedBy { it.startMs }
+    }
+
+    // Fetches NFL games day-by-day for the week (ESPN rejects date ranges)
+    private fun fetchEspnWeek(path: String, datesRange: String, league: String): List<SportsEvent> {
+        val days = datesRange.split("-")
+        if (days.size != 2) return emptyList()
+        val startCal = Calendar.getInstance().apply {
+            time = SimpleDateFormat("yyyyMMdd", Locale.US).parse(days[0]) ?: return emptyList()
+        }
+        val endCal = Calendar.getInstance().apply {
+            time = SimpleDateFormat("yyyyMMdd", Locale.US).parse(days[1]) ?: return emptyList()
+        }
+        val allEvents = mutableListOf<SportsEvent>()
+        val dayFmt = SimpleDateFormat("yyyyMMdd", Locale.US)
+        while (!startCal.after(endCal)) {
+            val dayStr = dayFmt.format(startCal.time)
+            allEvents.addAll(fetchEspnDay(path, dayStr, league))
+            startCal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        return allEvents.distinctBy { it.title + it.startMs }
+    }
+
+    private fun fetchEspnDay(path: String, date: String, league: String): List<SportsEvent> {
+        val url = "https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$date"
+        val root = fetchJson(url) ?: return emptyList()
+        val arr = root.optJSONArray("events") ?: return emptyList()
+        val out = mutableListOf<SportsEvent>()
+        val iso1 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        val iso2 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
+        val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
+
+        for (i in 0 until arr.length()) {
+            val ev = arr.optJSONObject(i) ?: continue
+            val name = ev.optString("name", "Game")
+            val startMs = parseIso(ev.optString("date", ""), iso1, iso2)
+            val comp = ev.optJSONArray("competitions")?.optJSONObject(0)
+            val cs = comp?.optJSONArray("competitors")
+            var lc = "AW"; var rc = "HM"; var score = "VS"
+            val st = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("state") ?: "pre"
+            val det = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("shortDetail") ?: ""
+
+            if (cs != null && cs.length() >= 2) {
+                val c0 = cs.optJSONObject(0); val c1 = cs.optJSONObject(1)
+                val a0 = c0?.optJSONObject("team")?.optString("abbreviation") ?: ""
+                val a1 = c1?.optJSONObject("team")?.optString("abbreviation") ?: ""
+                lc = a0.ifBlank { "AW" }.take(3).uppercase()
+                rc = a1.ifBlank { "HM" }.take(3).uppercase()
+                val s0 = c0?.optString("score") ?: ""
+                val s1 = c1?.optString("score") ?: ""
+                score = if (s0.isNotBlank() && s1.isNotBlank() && st != "pre") "$s0 : $s1" else "VS"
+            }
+            val dh = if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming"
+            val tt = when {
+                st == "in" && det.isNotBlank() -> "LIVE • $det"
+                st == "post" && det.isNotBlank() -> "FINAL • $det"
+                startMs > 0 -> timeFmt.format(Date(startMs))
+                else -> ""
+            }
+            out.add(SportsEvent(league, name, lc, rc, dh, tt, score, startMs))
+        }
+        return out
     }
 
     private fun fetchJson(url: String): JSONObject? = try {
@@ -89,7 +150,7 @@ object SportsFetcher {
         val root = fetchJson("https://www.thesportsdb.com/api/v1/json/$KEY/eventsnextleague.php?id=$id") ?: return emptyList()
         val arr = root.optJSONArray("events") ?: return emptyList()
         val out = mutableListOf<SportsEvent>()
-        val dayFmt = SimpleDateFormat("EEEE dd/MM/yyyy", Locale.US)
+        val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
         val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
         val dFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val tFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
@@ -128,48 +189,6 @@ object SportsFetcher {
                 time = dt; set(Calendar.HOUR_OF_DAY, tm.hours); set(Calendar.MINUTE, tm.minutes)
             }.timeInMillis else dt.time
         } catch (_: Throwable) { 0L }
-    }
-
-    private fun fetchEspn(path: String, dates: String, league: String): List<SportsEvent> {
-        val url = "https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard" + if (dates.isNotBlank()) "?dates=$dates" else ""
-        val root = fetchJson(url) ?: return emptyList()
-        val arr = root.optJSONArray("events") ?: return emptyList()
-        val out = mutableListOf<SportsEvent>()
-        val iso1 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-        val iso2 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-        val dayFmt = SimpleDateFormat("EEEE dd/MM/yyyy", Locale.US)
-        val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
-
-        for (i in 0 until arr.length()) {
-            val ev = arr.optJSONObject(i) ?: continue
-            val name = ev.optString("name", "Game")
-            val startMs = parseIso(ev.optString("date", ""), iso1, iso2)
-            val comp = ev.optJSONArray("competitions")?.optJSONObject(0)
-            val cs = comp?.optJSONArray("competitors")
-            var lc = "AW"; var rc = "HM"; var score = "VS"
-            val st = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("state") ?: "pre"
-            val det = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("shortDetail") ?: ""
-
-            if (cs != null && cs.length() >= 2) {
-                val c0 = cs.optJSONObject(0); val c1 = cs.optJSONObject(1)
-                val a0 = c0?.optJSONObject("team")?.optString("abbreviation") ?: ""
-                val a1 = c1?.optJSONObject("team")?.optString("abbreviation") ?: ""
-                lc = a0.ifBlank { "AW" }.take(3).uppercase()
-                rc = a1.ifBlank { "HM" }.take(3).uppercase()
-                val s0 = c0?.optString("score") ?: ""
-                val s1 = c1?.optString("score") ?: ""
-                score = if (s0.isNotBlank() && s1.isNotBlank() && st != "pre") "$s0 : $s1" else "VS"
-            }
-            val dh = if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming"
-            val tt = when {
-                st == "in" && det.isNotBlank() -> "LIVE • $det"
-                st == "post" && det.isNotBlank() -> "FINAL • $det"
-                startMs > 0 -> timeFmt.format(Date(startMs))
-                else -> ""
-            }
-            out.add(SportsEvent(league, name, lc, rc, dh, tt, score, startMs))
-        }
-        return out
     }
 
     private fun parseIso(raw: String, vararg fmts: SimpleDateFormat): Long {
