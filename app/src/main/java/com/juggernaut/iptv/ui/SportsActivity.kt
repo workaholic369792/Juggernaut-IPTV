@@ -85,9 +85,16 @@ class SportsActivity : AppCompatActivity() {
     private fun buildTabs() {
         llTabs.removeAllViews()
         listOf(
-            "🏈 NFL" to "NFL", "🥊 UFC" to "UFC", "🥊 PFL" to "PFL",
-            "⚽ Soccer" to "SOCCER", "⛳ Golf" to "GOLF",
-            "🎾 Tennis" to "TENNIS", "🎳 Bowling" to "BOWLING"
+            "🏈 NFL" to "NFL",
+            "🏀 NBA" to "NBA",
+            "🏀 WNBA" to "WNBA",
+            "🏎️ NASCAR" to "NASCAR",
+            "🥊 UFC" to "UFC",
+            "🥊 PFL" to "PFL",
+            "⚽ Soccer" to "SOCCER",
+            "⛳ Golf" to "GOLF",
+            "🎾 Tennis" to "TENNIS",
+            "🎳 Bowling" to "BOWLING"
         ).forEach { (label, key) ->
             val active = key == league
             val bg = GradientDrawable().apply {
@@ -169,6 +176,9 @@ class SportsActivity : AppCompatActivity() {
         val pool = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
         val keys = when (ev.league) {
             "NFL" -> listOf("nfl", "espn", "fox sports", "cbs sports", "sports")
+            "NBA" -> listOf("nba", "espn", "tnt", "abc", "sports")
+            "WNBA" -> listOf("wnba", "nba tv", "espn", "prime", "sports")
+            "NASCAR" -> listOf("nascar", "fs1", "fox sports", "usa", "motorsport", "racing")
             "UFC" -> listOf("ufc", "fight", "espn", "ppv", "sports")
             "PFL" -> listOf("pfl", "fight", "mma", "espn", "sports")
             "SOCCER" -> listOf("soccer", "football", "espn", "sports", "bein", "sky")
@@ -194,7 +204,7 @@ class SportsActivity : AppCompatActivity() {
 
     private fun search() {
         val ed = EditText(this).apply {
-            hint = "Search team or player"; setText(query); setTextColor(Color.WHITE)
+            hint = "Search team or driver"; setText(query); setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#64748B")); inputType = InputType.TYPE_CLASS_TEXT
         }
         AlertDialog.Builder(this).setTitle("Search $league").setView(ed)
