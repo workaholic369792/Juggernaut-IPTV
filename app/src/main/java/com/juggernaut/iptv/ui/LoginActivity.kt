@@ -1,12 +1,17 @@
 package com.juggernaut.iptv.ui
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -30,6 +35,7 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
         prefs = PrefsManager(this)
@@ -59,6 +65,7 @@ class LoginActivity : AppCompatActivity() {
         }
 
         binding.btnConnect.setOnClickListener {
+            hideKeyboard()
             val isXtream = binding.rbXtream.isChecked
             val config = PortalConfig(
                 mode = if (isXtream) "XTREAM" else "M3U",
@@ -77,12 +84,7 @@ class LoginActivity : AppCompatActivity() {
         binding.etUsername.visibility = if (isXtream) View.VISIBLE else View.GONE
         binding.etPassword.visibility = if (isXtream) View.VISIBLE else View.GONE
         binding.etM3uUrl.visibility = if (isXtream) View.GONE else View.VISIBLE
-
-        if (isXtream) {
-            binding.etServer.requestFocus()
-        } else {
-            binding.etM3uUrl.requestFocus()
-        }
+        if (isXtream) binding.etServer.requestFocus() else binding.etM3uUrl.requestFocus()
     }
 
     private fun setupModeToggle() {
@@ -92,7 +94,6 @@ class LoginActivity : AppCompatActivity() {
             applyMode(checkedId == binding.rbXtream.id)
         }
 
-        // Direct click listeners so D-pad center works on TV/Fire TV even if RadioGroup quirks
         for (i in 0 until binding.rgMode.childCount) {
             val child = binding.rgMode.getChildAt(i)
             child.isFocusable = true
@@ -107,8 +108,7 @@ class LoginActivity : AppCompatActivity() {
                 v.animate()
                     .scaleX(if (hasFocus) 1.15f else 1f)
                     .scaleY(if (hasFocus) 1.15f else 1f)
-                    .setDuration(100)
-                    .start()
+                    .setDuration(100).start()
                 v.alpha = if (hasFocus) 1f else 0.85f
             }
         }
@@ -121,10 +121,24 @@ class LoginActivity : AppCompatActivity() {
         )
         fields.forEach { et ->
             et.isFocusable = true
-            et.isFocusableInTouchMode = false
+            et.isFocusableInTouchMode = true
+            et.isCursorVisible = true
+            et.setOnClickListener {
+                et.requestFocus()
+                showKeyboard(et)
+            }
+            et.setOnKeyListener { v, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_UP &&
+                    (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                            keyCode == KeyEvent.KEYCODE_ENTER ||
+                            keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                    showKeyboard(v as? EditText ?: et)
+                    true
+                } else false
+            }
             et.setOnFocusChangeListener { v, hasFocus ->
                 (v.background as? GradientDrawable)?.setStroke(
-                    if (hasFocus) 4 else 2,
+                    dp(if (hasFocus) 4 else 2),
                     if (hasFocus) Color.WHITE else Color.parseColor("#334155")
                 )
             }
@@ -132,20 +146,35 @@ class LoginActivity : AppCompatActivity() {
 
         val connectBg = GradientDrawable().apply {
             setColor(Color.parseColor("#22D3EE"))
-            cornerRadius = 18f
-            setStroke(2, Color.parseColor("#0891B2"))
+            cornerRadius = dp(18).toFloat()
+            setStroke(dp(2), Color.parseColor("#0891B2"))
         }
         binding.btnConnect.background = connectBg
         binding.btnConnect.isFocusable = true
         binding.btnConnect.isFocusableInTouchMode = false
         binding.btnConnect.setOnFocusChangeListener { v, hasFocus ->
-            connectBg.setStroke(if (hasFocus) 6 else 2, if (hasFocus) Color.WHITE else Color.parseColor("#0891B2"))
+            connectBg.setStroke(
+                dp(if (hasFocus) 6 else 2),
+                if (hasFocus) Color.WHITE else Color.parseColor("#0891B2")
+            )
             v.animate()
                 .scaleX(if (hasFocus) 1.06f else 1f)
                 .scaleY(if (hasFocus) 1.06f else 1f)
-                .setDuration(100)
-                .start()
+                .setDuration(100).start()
         }
+    }
+
+    private fun showKeyboard(et: EditText) {
+        et.requestFocus()
+        et.postDelayed({
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT)
+        }, 100)
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(binding.root.windowToken, 0)
     }
 
     private fun addDeleteLoginButton() {
@@ -154,8 +183,8 @@ class LoginActivity : AppCompatActivity() {
 
         val bg = GradientDrawable().apply {
             setColor(Color.parseColor("#7F1D1D"))
-            setStroke(2, Color.parseColor("#EF4444"))
-            cornerRadius = 16f
+            setStroke(dp(2), Color.parseColor("#EF4444"))
+            cornerRadius = dp(16).toFloat()
         }
         val delBtn = TextView(this).apply {
             text = "🗑 DELETE SAVED LOGIN / CLEAR PORTAL"
@@ -167,12 +196,14 @@ class LoginActivity : AppCompatActivity() {
             isFocusable = true
             isFocusableInTouchMode = false
             setOnFocusChangeListener { v, hasFocus ->
-                bg.setStroke(if (hasFocus) 6 else 2, if (hasFocus) Color.WHITE else Color.parseColor("#EF4444"))
+                bg.setStroke(
+                    dp(if (hasFocus) 6 else 2),
+                    if (hasFocus) Color.WHITE else Color.parseColor("#EF4444")
+                )
                 v.animate()
                     .scaleX(if (hasFocus) 1.06f else 1f)
                     .scaleY(if (hasFocus) 1.06f else 1f)
-                    .setDuration(100)
-                    .start()
+                    .setDuration(100).start()
             }
             setOnClickListener {
                 prefs.clearPortal()
