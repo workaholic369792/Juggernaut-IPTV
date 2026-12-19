@@ -30,29 +30,26 @@ object IptvRepository {
 
             if (config.mode == "XTREAM") {
                 val server = PlaylistFetcher.normalizeUrl(config.serverUrl)
-                if (server.isBlank() || config.username.isBlank())
+                if (server.isBlank() || config.username.isBlank() || config.password.isBlank())
                     return@withContext Result.failure(Exception("Enter Server URL, Username, and Password"))
                 val c = config.copy(serverUrl = server)
                 val base = "$server/player_api.php?username=${config.username}&password=${config.password}"
-                rawLive = PlaylistFetcher.fetchXtream(c, "$base&action=get_live_streams", ContentType.LIVE)
-                rawVod = PlaylistFetcher.fetchXtream(c, "$base&action=get_vod_streams", ContentType.VOD)
-                rawSeries = PlaylistFetcher.fetchXtream(c, "$base&action=get_series", ContentType.SERIES)
+                rawLive = runCatching { PlaylistFetcher.fetchXtream(c, "$base&action=get_live_streams", ContentType.LIVE) }.getOrElse { emptyList() }
+                rawVod = runCatching { PlaylistFetcher.fetchXtream(c, "$base&action=get_vod_streams", ContentType.VOD) }.getOrElse { emptyList() }
+                rawSeries = runCatching { PlaylistFetcher.fetchXtream(c, "$base&action=get_series", ContentType.SERIES) }.getOrElse { emptyList() }
                 if (rawLive.isEmpty() && rawVod.isEmpty() && rawSeries.isEmpty())
-                    return@withContext Result.failure(Exception("No channels found. Check login."))
+                    return@withContext Result.failure(Exception("No channels found. Check Xtream login or network."))
             } else {
                 val m3u = PlaylistFetcher.normalizeUrl(config.m3uUrl)
-                if (m3u.isBlank()) return@withContext Result.failure(Exception("Enter full M3U URL"))
-                if (!m3u.startsWith("http://", true) && !m3u.startsWith("https://", true))
-                    return@withContext Result.failure(Exception("M3U URL must start with http://"))
-                val parsed = PlaylistFetcher.fetchM3uStream(m3u)
-                if (parsed.isEmpty()) return@withContext Result.failure(Exception("No channels loaded from M3U"))
+                if (m3u.isBlank() || (!m3u.startsWith("http://", true) && !m3u.startsWith("https://", true)))
+                    return@withContext Result.failure(Exception("Enter full M3U URL starting with http://"))
+                val parsed = runCatching { PlaylistFetcher.fetchM3uStream(m3u) }.getOrElse { emptyList() }
+                if (parsed.isEmpty()) return@withContext Result.failure(Exception("No channels loaded. Check M3U URL."))
                 rawLive = parsed.filter { it.type == ContentType.LIVE }
                 rawVod = parsed.filter { it.type == ContentType.VOD }
                 rawSeries = parsed.filter { it.type == ContentType.SERIES }
             }
             applyGroupFilter(emptySet())
-
-            // EPG is NOT loaded during login so playlist never hangs or fails
             Result.success(true)
         } catch (t: Throwable) {
             Result.failure(Exception(t.message ?: "Failed to load playlist"))
