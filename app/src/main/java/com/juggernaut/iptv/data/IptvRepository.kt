@@ -34,11 +34,12 @@ object IptvRepository {
                     return@withContext Result.failure(Exception("Enter Server URL, Username, and Password"))
                 val c = config.copy(serverUrl = server)
                 val base = "$server/player_api.php?username=${config.username}&password=${config.password}"
-                rawLive = runCatching { PlaylistFetcher.fetchXtream(c, "$base&action=get_live_streams", ContentType.LIVE) }.getOrElse { emptyList() }
-                rawVod = runCatching { PlaylistFetcher.fetchXtream(c, "$base&action=get_vod_streams", ContentType.VOD) }.getOrElse { emptyList() }
-                rawSeries = runCatching { PlaylistFetcher.fetchXtream(c, "$base&action=get_series", ContentType.SERIES) }.getOrElse { emptyList() }
-                if (rawLive.isEmpty() && rawVod.isEmpty() && rawSeries.isEmpty())
-                    return@withContext Result.failure(Exception("No channels found. Check Xtream login or network."))
+                // Only load LIVE streams on login to avoid huge VOD JSON memory crash
+                rawLive = runCatching { PlaylistFetcher.fetchXtreamLive(c, "$base&action=get_live_streams") }.getOrElse { emptyList() }
+                rawVod = emptyList()
+                rawSeries = emptyList()
+                if (rawLive.isEmpty())
+                    return@withContext Result.failure(Exception("No live channels found. Check Xtream login."))
             } else {
                 val m3u = PlaylistFetcher.normalizeUrl(config.m3uUrl)
                 if (m3u.isBlank() || (!m3u.startsWith("http://", true) && !m3u.startsWith("https://", true)))
@@ -48,6 +49,7 @@ object IptvRepository {
                 rawLive = parsed.filter { it.type == ContentType.LIVE }
                 rawVod = parsed.filter { it.type == ContentType.VOD }
                 rawSeries = parsed.filter { it.type == ContentType.SERIES }
+                if (rawLive.isEmpty()) rawLive = parsed
             }
             applyGroupFilter(emptySet())
             Result.success(true)
@@ -79,22 +81,11 @@ object IptvRepository {
     fun getAllLiveGroups(): List<String> =
         rawLive.map { it.category.ifBlank { "General" } }.distinct().sorted()
 
-    fun getAllVodGroups(): List<String> =
-        rawVod.map { it.category.ifBlank { "General" } }.distinct().sorted()
-
-    fun getAllSeriesGroups(): List<String> =
-        rawSeries.map { it.category.ifBlank { "General" } }.distinct().sorted()
-
     fun applyGroupFilter(selectedLiveGroups: Set<String>) {
         liveItems = if (selectedLiveGroups.isEmpty()) rawLive
         else rawLive.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
-        if (liveItems.isEmpty() && selectedLiveGroups.isNotEmpty()) {
-            vodItems = rawVod.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
-            seriesItems = rawSeries.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
-        } else {
-            vodItems = rawVod
-            seriesItems = rawSeries
-        }
+        vodItems = rawVod
+        seriesItems = rawSeries
     }
 
     fun getDayBounds(dayOffset: Int): Pair<Long, Long> = GuideData.getDayBounds(dayOffset)
