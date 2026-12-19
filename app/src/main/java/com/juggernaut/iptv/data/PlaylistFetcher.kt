@@ -153,7 +153,7 @@ internal object PlaylistFetcher {
                             }
                             "display-name" -> if (inChannel && curChId.isNotBlank()) {
                                 val dn = runCatching { parser.nextText() }.getOrDefault("")
-                                val norm = GuideData.normKey(dn)
+                                val norm = normKey(dn)
                                 if (norm.isNotBlank()) aliases.getOrPut(curChId) { mutableListOf() }.add(norm)
                             }
                             "programme" -> {
@@ -196,6 +196,10 @@ internal object PlaylistFetcher {
             null to "EPG error: ${t.message ?: "failed"}"
         }
     }
+
+    private fun normKey(s: String): String = s.lowercase()
+        .replace(Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264)\\b"), "")
+        .replace(Regex("[^a-z0-9]"), "")
 
     private fun parseTime(raw: String, vararg f: SimpleDateFormat): Long {
         for (fmt in f) { val t = runCatching { fmt.parse(raw)?.time }.getOrNull(); if (t != null) return t }
