@@ -20,5 +20,6 @@
         android:paddingVertical="8dp"
         android:textColor="@color/neon_cyan"
         android:textSize="14sp"
-        android:textStyle="bold" />
+        android:textStyle="bold"
+        android:visibility="gone" />
 </FrameLayout>
