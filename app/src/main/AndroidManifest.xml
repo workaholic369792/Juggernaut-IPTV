@@ -22,10 +22,10 @@
 
     <application
         android:allowBackup="true"
-        android:largeHeap="true"
         android:banner="@drawable/tv_banner"
         android:icon="@drawable/ic_juggernaut_logo"
         android:label="Juggernaut Media Center"
+        android:largeHeap="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.Juggernaut"
         android:usesCleartextTraffic="true">
@@ -45,10 +45,12 @@
             android:name=".ui.GroupPickerActivity"
             android:exported="false"
             android:screenOrientation="sensorLandscape" />
+
         <activity
-             android:name=".ui.PortalManagerActivity"
-             android:exported="false"
-             android:screenOrientation="sensorLandscape" />
+            android:name=".ui.PortalManagerActivity"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape" />
+
         <activity
             android:name=".ui.HomeActivity"
             android:exported="false"
