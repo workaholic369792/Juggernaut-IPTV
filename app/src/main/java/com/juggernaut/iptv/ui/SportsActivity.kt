@@ -228,8 +228,7 @@ class SportsActivity : AppCompatActivity() {
         }
         setPadding(dp(12), dp(10), dp(12), dp(10))
         isFocusable = true; isFocusableInTouchMode = false
-        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply {
-            setMargins(dp(4), dp(4), dp(4), dp(4))
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
         }
         setOnClickListener { onClick() }
     }
