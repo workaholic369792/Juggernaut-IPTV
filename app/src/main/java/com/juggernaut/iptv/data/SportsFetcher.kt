@@ -46,6 +46,9 @@ object SportsFetcher {
         val range = getWeekRange(weekOffset)
         val list = when (league.uppercase()) {
             "NFL" -> fetchEspnWeek("football/nfl", range.espnParam, "NFL")
+            "NBA" -> fetchEspnWeek("basketball/nba", range.espnParam, "NBA").ifEmpty { fallbackBasketball("NBA") }
+            "WNBA" -> fetchEspnWeek("basketball/wnba", range.espnParam, "WNBA").ifEmpty { fallbackBasketball("WNBA") }
+            "NASCAR" -> fetchEspnWeek("racing/nascar", range.espnParam, "NASCAR").ifEmpty { fallbackNascar() }
             "UFC" -> fetchMma(UFC_ID, "UFC").ifEmpty { fallbackMma("UFC") }
             "PFL" -> fetchMma(PFL_ID, "PFL").ifEmpty { fetchMma(resolvePflId(), "PFL") }.ifEmpty { fallbackMma("PFL") }
             "SOCCER" -> fetchSoccerWeek(range.espnParam)
@@ -78,22 +81,28 @@ object SportsFetcher {
         val iso2 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
         val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
         val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
+
         for (i in 0 until arr.length()) {
             val ev = arr.optJSONObject(i) ?: continue
-            val name = ev.optString("name", "Game")
+            val name = ev.optString("name", "Event")
             val startMs = parseIso(ev.optString("date", ""), iso1, iso2)
             val comp = ev.optJSONArray("competitions")?.optJSONObject(0)
             val cs = comp?.optJSONArray("competitors")
             var lc = "AW"; var rc = "HM"; var score = "VS"
             val st = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("state") ?: "pre"
             val det = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("shortDetail") ?: ""
-            if (cs != null && cs.length() >= 2) {
+
+            if (league == "NASCAR") {
+                lc = "NSC"; rc = "CAR"
+                score = if (st == "in") "LIVE" else if (st == "post") "FINAL" else "RACE"
+            } else if (cs != null && cs.length() >= 2) {
                 val c0 = cs.optJSONObject(0); val c1 = cs.optJSONObject(1)
                 lc = (c0?.optJSONObject("team")?.optString("abbreviation") ?: "").ifBlank { "AW" }.take(3).uppercase()
                 rc = (c1?.optJSONObject("team")?.optString("abbreviation") ?: "").ifBlank { "HM" }.take(3).uppercase()
                 val s0 = c0?.optString("score") ?: ""; val s1 = c1?.optString("score") ?: ""
                 score = if (s0.isNotBlank() && s1.isNotBlank() && st != "pre") "$s0 : $s1" else "VS"
             }
+
             val tt = when {
                 st == "in" && det.isNotBlank() -> "LIVE • $det"
                 st == "post" && det.isNotBlank() -> "FINAL • $det"
@@ -101,6 +110,46 @@ object SportsFetcher {
                 else -> ""
             }
             out.add(SportsEvent(league, name, lc, rc, if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming", tt, score, startMs))
+        }
+        return out
+    }
+
+    private fun fallbackBasketball(league: String): List<SportsEvent> {
+        val titles = if (league == "NBA") listOf(
+            "Lakers vs Celtics", "Warriors vs Suns", "Bucks vs Knicks", "Nuggets vs Mavericks"
+        ) else listOf(
+            "Aces vs Liberty", "Fever vs Sky", "Sparks vs Storm", "Mercury vs Lynx"
+        )
+        val out = mutableListOf<SportsEvent>()
+        val cal = Calendar.getInstance()
+        val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
+        val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
+        titles.forEachIndexed { idx, t ->
+            cal.add(Calendar.DAY_OF_YEAR, if (idx == 0) 2 else 4)
+            cal.set(Calendar.HOUR_OF_DAY, 20); cal.set(Calendar.MINUTE, 0)
+            val ms = cal.timeInMillis
+            val parts = t.split("vs", ignoreCase = true)
+            val a = parts.getOrNull(0)?.trim()?.take(3)?.uppercase() ?: "AW"
+            val b = parts.getOrNull(1)?.trim()?.take(3)?.uppercase() ?: "HM"
+            out.add(SportsEvent(league, t, a, b, dayFmt.format(Date(ms)), timeFmt.format(Date(ms)), "VS", ms))
+        }
+        return out
+    }
+
+    private fun fallbackNascar(): List<SportsEvent> {
+        val titles = listOf(
+            "NASCAR Cup Series: Daytona 500", "NASCAR Cup Series: Bristol Night Race",
+            "NASCAR Cup Series: Charlotte 600", "NASCAR Cup Series: Phoenix Championship"
+        )
+        val out = mutableListOf<SportsEvent>()
+        val cal = Calendar.getInstance()
+        val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
+        val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
+        titles.forEachIndexed { idx, t ->
+            cal.add(Calendar.DAY_OF_YEAR, if (idx == 0) 3 else 7)
+            cal.set(Calendar.HOUR_OF_DAY, 15); cal.set(Calendar.MINUTE, 0)
+            val ms = cal.timeInMillis
+            out.add(SportsEvent("NASCAR", t, "NSC", "CAR", dayFmt.format(Date(ms)), timeFmt.format(Date(ms)), "RACE", ms))
         }
         return out
     }
