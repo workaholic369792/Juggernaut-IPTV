@@ -70,7 +70,7 @@ object IptvRepository {
             return@withContext false to epgStatusText
         }
         epgStatusText = "Refreshing EPG..."
-        val res = PlaylistFetcher.loadEpg(epgUrl)
+        val res = runCatching { PlaylistFetcher.loadEpg(epgUrl) }.getOrNull()
         if (res != null) {
             epgMap = res
             epgStatusText = "EPG updated: ${res.values.sumOf { it.size }} programs"
