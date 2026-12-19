@@ -91,7 +91,6 @@ class TvGuideActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(4) }
         }
 
-        // Left fixed channel column
         val leftCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(dp(leftW), -1)
@@ -106,7 +105,6 @@ class TvGuideActivity : AppCompatActivity() {
         leftCol.addView(svLeft)
         grid.addView(leftCol)
 
-        // Right timeline
         val rightCol = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(0, -1, 1f) }
         hScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val totalW = dp((24 * 60 * dpMin).toInt())
@@ -139,7 +137,6 @@ class TvGuideActivity : AppCompatActivity() {
         root.addView(grid)
         setContentView(root)
 
-        // Sync left and right vertical scrolling + auto-load more
         svLeft.setOnScrollChangeListener { _, _, y, _, _ ->
             if (!syncing) {
                 syncing = true; svRight.scrollTo(svRight.scrollX, y); syncing = false
@@ -213,8 +210,7 @@ class TvGuideActivity : AppCompatActivity() {
                     setColor(Color.parseColor("#0A101A")); setStroke(dp(1), Color.parseColor("#162033"))
                 }
                 addView(TextView(this@TvGuideActivity).apply {
-                    text = item.name.substringAfter(":").trim().take(2).uppercase()
-                    textSize = 11f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                    text = badgeText(item.name); textSize = 10f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
                     background = GradientDrawable().apply { setColor(Color.parseColor("#1D4ED8")); cornerRadius = dp(6).toFloat() }
                     layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { rightMargin = dp(6) }
                 })
@@ -305,7 +301,10 @@ class TvGuideActivity : AppCompatActivity() {
     private fun record(item: MediaItemModel, p: IptvRepository.GuideProgram) {
         val now = System.currentTimeMillis(); val s = maxOf(now, p.startMs)
         val e = if (p.endMs > s) p.endMs else s + 3600_000L
-        RecordingManager.scheduleRecording(this, ScheduledRecording("rec_$now", "${item.name} - ${p.title}", item.streamUrl, s, e, if (s <= now + 2000) "RECORDING" else "SCHEDULED"))
+        RecordingManager.scheduleRecording(
+            this,
+            ScheduledRecording("rec_$now", "${item.name} - ${p.title}", item.streamUrl, s, e, if (s <= now + 2000) "RECORDING" else "SCHEDULED")
+        )
         Toast.makeText(this, "Scheduled: ${p.title}", Toast.LENGTH_SHORT).show()
     }
 
@@ -331,6 +330,12 @@ class TvGuideActivity : AppCompatActivity() {
         text = t; textSize = 14f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
         background = GradientDrawable().apply { setColor(Color.parseColor("#111827")); cornerRadius = dp(10).toFloat() }
         setPadding(dp(10), dp(6), dp(10), dp(6)); setOnClickListener { c() }
+    }
+
+    private fun badgeText(name: String): String {
+        val s = name.substringAfter(":").trim()
+        val cleaned = s.replace(Regex("^(US|UK|CA|USA|PM)\\s*", RegexOption.IGNORE_CASE), "")
+        return cleaned.take(3).uppercase().ifBlank { s.take(2).uppercase() }
     }
 
     private fun hWrap(v: View) = HorizontalScrollView(this).apply {
