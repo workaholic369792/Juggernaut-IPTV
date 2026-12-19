@@ -46,7 +46,7 @@ object IptvRepository {
                 rawSeries = parsed.filter { it.type == ContentType.SERIES }
             }
             applyGroupFilter(emptySet())
-            val res = PlaylistFetcher.loadEpg(epgUrl)
+            val res = runCatching { PlaylistFetcher.loadEpg(epgUrl) }.getOrNull()
             if (epgUrl.isNotBlank()) {
                 epgStatusText = "Loading EPG..."
                 val res = PlaylistFetcher.loadEpg(epgUrl)
