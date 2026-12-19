@@ -1,4 +1,3 @@
-
 package com.juggernaut.iptv.data
 
 import android.net.Uri
@@ -21,10 +20,11 @@ internal object PlaylistFetcher {
     private const val MAX_LIVE = 15000
     private const val MAX_VOD = 8000
     private const val MAX_SERIES = 3000
+    private const val MAX_EPG_CHARS = 6_000_000
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true).build()
 
     fun normalizeUrl(raw: String): String {
@@ -129,11 +129,16 @@ internal object PlaylistFetcher {
         val req = Request.Builder().url(url).header("User-Agent", "Juggernaut/1.0").build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            val rawText = resp.body?.byteStream()?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return null
-            val safeText = rawText.replace(Regex("&(?!amp;|lt;|gt;|quot;|apos;|#\\d+;|#x[0-9A-Fa-f]+;)")) { "&amp;" }
-            val safeStream = safeText.byteInputStream(Charsets.UTF_8)
+            val stream = resp.body?.byteStream() ?: return null
+            val sb = StringBuilder()
+            BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
+                for (line in lines) {
+                    if (sb.length >= MAX_EPG_CHARS) break
+                    sb.append(line.replace(Regex("&(?!amp;|lt;|gt;|quot;|apos;|#\\d+;|#x[0-9A-Fa-f]+;)")) { "&amp;" }).append('\n')
+                }
+            }
             val parser = XmlPullParserFactory.newInstance().newPullParser()
-            parser.setInput(safeStream, "UTF-8")
+            parser.setInput(sb.toString().byteInputStream(Charsets.UTF_8), "UTF-8")
             val map = HashMap<String, IptvRepository.EpgList>()
             val f1 = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
             val f2 = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
