@@ -18,9 +18,7 @@ import com.juggernaut.iptv.data.SportsFetcher
 import kotlinx.coroutines.launch
 
 class SportsActivity : AppCompatActivity() {
-    private var league = "NFL"
-    private var weekOffset = 0
-    private var query = ""
+    private var league = "NFL"; private var weekOffset = 0; private var query = ""
     private var events: List<SportsEvent> = emptyList()
     private lateinit var llTabs: LinearLayout
     private lateinit var tvRange: TextView
@@ -30,8 +28,7 @@ class SportsActivity : AppCompatActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#070B12"))
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#070B12"))
             setPadding(dp(16), dp(12), dp(16), dp(10))
         }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -67,7 +64,10 @@ class SportsActivity : AppCompatActivity() {
         }
         root.addView(tvStatus)
 
-        val sv = ScrollView(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
+        val sv = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            isFocusable = false; isFocusableInTouchMode = false
+        }
         llList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         sv.addView(llList)
         root.addView(sv)
@@ -76,19 +76,32 @@ class SportsActivity : AppCompatActivity() {
         load()
     }
 
+    private fun tvFocus(v: View, bg: GradientDrawable, baseStroke: Int = Color.parseColor("#334155")) {
+        v.isFocusable = true; v.isFocusableInTouchMode = false
+        v.setOnFocusChangeListener { view, f ->
+            bg.setStroke(dp(if (f) 6 else 2), if (f) Color.WHITE else baseStroke)
+            view.animate().scaleX(if (f) 1.06f else 1f).scaleY(if (f) 1.06f else 1f).setDuration(100).start()
+        }
+    }
+
     private fun buildTabs() {
         llTabs.removeAllViews()
         listOf("🏈 NFL" to "NFL", "🥊 UFC" to "UFC", "🥊 PFL" to "PFL").forEach { (label, key) ->
-            llTabs.addView(TextView(this).apply {
+            val active = key == league
+            val bg = GradientDrawable().apply {
+                setColor(if (active) Color.parseColor("#6D28D9") else Color.parseColor("#111827"))
+                setStroke(dp(if (active) 3 else 2), if (active) Color.parseColor("#A855F7") else Color.parseColor("#334155"))
+                cornerRadius = dp(14).toFloat()
+            }
+            val tab = TextView(this).apply {
                 text = label; textSize = 14f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-                background = GradientDrawable().apply {
-                    setColor(if (key == league) Color.parseColor("#6D28D9") else Color.parseColor("#111827"))
-                    setStroke(dp(1), Color.parseColor("#334155")); cornerRadius = dp(14).toFloat()
-                }
-                setPadding(dp(16), dp(10), dp(16), dp(10))
+                background = bg; setPadding(dp(16), dp(10), dp(16), dp(10))
                 layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
+                tvFocus(this, bg)
                 setOnClickListener { league = key; buildTabs(); load() }
-            })
+            }
+            llTabs.addView(tab)
+            if (active) llTabs.post { tab.requestFocus() }
         }
     }
 
@@ -108,6 +121,7 @@ class SportsActivity : AppCompatActivity() {
         val q = query.trim().lowercase()
         val list = if (q.isEmpty()) events else events.filter { it.title.lowercase().contains(q) }
         var lastDate = ""
+        var firstCard: View? = null
         for (ev in list) {
             if (ev.dateHeader != lastDate) {
                 lastDate = ev.dateHeader
@@ -120,14 +134,15 @@ class SportsActivity : AppCompatActivity() {
                     setPadding(0, 0, 0, dp(6))
                 })
             }
+            val cardBg = GradientDrawable().apply {
+                setColor(Color.parseColor("#111827")); setStroke(dp(2), Color.parseColor("#334155"))
+                cornerRadius = dp(14).toFloat()
+            }
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#111827")); setStroke(dp(1), Color.parseColor("#334155"))
-                    cornerRadius = dp(14).toFloat()
-                }
-                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = cardBg; setPadding(dp(14), dp(12), dp(14), dp(12))
                 layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+                tvFocus(this, cardBg)
                 setOnClickListener { pickChannel(ev) }
             }
             card.addView(badge(ev.leftCode))
@@ -147,6 +162,7 @@ class SportsActivity : AppCompatActivity() {
             card.addView(mid)
             card.addView(badge(ev.rightCode))
             llList.addView(card)
+            if (firstCard == null) firstCard = card
         }
     }
 
@@ -170,8 +186,7 @@ class SportsActivity : AppCompatActivity() {
                     putExtra("STREAM_URL", ch.streamUrl)
                     putExtra("TITLE", "${ev.title} — ${ch.name}")
                 })
-            }
-            .setNegativeButton("Cancel", null).show()
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun search() {
@@ -187,6 +202,7 @@ class SportsActivity : AppCompatActivity() {
 
     private fun badge(code: String) = TextView(this).apply {
         text = code.take(3).uppercase(); textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+        setTypeface(null, Typeface.BOLD)
         background = GradientDrawable().apply {
             setColor(Color.parseColor("#334155")); setStroke(dp(1), Color.parseColor("#64748B")); cornerRadius = dp(20).toFloat()
         }
@@ -195,22 +211,23 @@ class SportsActivity : AppCompatActivity() {
 
     private fun weekBtn(label: String, click: () -> Unit) = TextView(this).apply {
         text = label; textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-        background = GradientDrawable().apply {
-            setColor(Color.parseColor("#111827")); setStroke(dp(1), Color.parseColor("#334155")); cornerRadius = dp(12).toFloat()
+        val bg = GradientDrawable().apply {
+            setColor(Color.parseColor("#111827")); setStroke(dp(2), Color.parseColor("#334155")); cornerRadius = dp(12).toFloat()
         }
-        setPadding(dp(10), dp(10), dp(10), dp(10))
+        background = bg; setPadding(dp(10), dp(10), dp(10), dp(10))
         layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
+        tvFocus(this, bg)
         setOnClickListener { click() }
     }
 
     private fun actionBtn(label: String, click: () -> Unit) = TextView(this).apply {
         text = label; textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-        background = GradientDrawable().apply { setColor(Color.parseColor("#1E293B")); cornerRadius = dp(10).toFloat() }
-        setPadding(dp(12), dp(8), dp(12), dp(8)); setOnClickListener { click() }
+        val bg = GradientDrawable().apply { setColor(Color.parseColor("#1E293B")); setStroke(dp(2), Color.parseColor("#475569")); cornerRadius = dp(10).toFloat() }
+        background = bg; setPadding(dp(12), dp(8), dp(12), dp(8))
+        tvFocus(this, bg)
+        setOnClickListener { click() }
     }
 
-    private fun hWrap(v: View) = HorizontalScrollView(this).apply {
-        isHorizontalScrollBarEnabled = false; addView(v)
-    }
+    private fun hWrap(v: View) = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; isFocusable = false; addView(v) }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 }
