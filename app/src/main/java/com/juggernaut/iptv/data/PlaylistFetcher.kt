@@ -1,3 +1,4 @@
+
 package com.juggernaut.iptv.data
 
 import android.net.Uri
@@ -128,9 +129,11 @@ internal object PlaylistFetcher {
         val req = Request.Builder().url(url).header("User-Agent", "Juggernaut/1.0").build()
         client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            val stream = resp.body?.byteStream() ?: return null
+            val rawText = resp.body?.byteStream()?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: return null
+            val safeText = rawText.replace(Regex("&(?!amp;|lt;|gt;|quot;|apos;|#\\d+;|#x[0-9A-Fa-f]+;)")) { "&amp;" }
+            val safeStream = safeText.byteInputStream(Charsets.UTF_8)
             val parser = XmlPullParserFactory.newInstance().newPullParser()
-            parser.setInput(stream, "UTF-8")
+            parser.setInput(safeStream, "UTF-8")
             val map = HashMap<String, IptvRepository.EpgList>()
             val f1 = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
             val f2 = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
