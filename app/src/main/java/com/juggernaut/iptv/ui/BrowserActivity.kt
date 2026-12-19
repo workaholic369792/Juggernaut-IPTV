@@ -6,11 +6,9 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
+import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
@@ -30,13 +28,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class BrowserActivity : AppCompatActivity() {
-
     private lateinit var prefs: PrefsManager
     private lateinit var contentType: ContentType
     private lateinit var mediaAdapter: MediaAdapter
     private lateinit var rvItems: RecyclerView
     private lateinit var tvHeader: TextView
-
     private var rawList: List<MediaItemModel> = emptyList()
     private var activeCategories: List<String> = emptyList()
     private var selectedCategory = "ALL"
@@ -44,7 +40,6 @@ class BrowserActivity : AppCompatActivity() {
     private var loadedCount = 0
     private var filterJob: Job? = null
     private var guideMode = false
-
     private var player: ExoPlayer? = null
     private var playerContainer: LinearLayout? = null
     private var playerView: PlayerView? = null
@@ -55,7 +50,6 @@ class BrowserActivity : AppCompatActivity() {
         prefs = PrefsManager(this)
         contentType = ContentType.valueOf(intent.getStringExtra("CONTENT_TYPE") ?: ContentType.LIVE.name)
         guideMode = intent.getBooleanExtra("GUIDE_MODE", false)
-
         rawList = when (contentType) {
             ContentType.LIVE -> IptvRepository.liveItems
             ContentType.VOD -> IptvRepository.vodItems
@@ -63,18 +57,14 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#090B10"))
+            orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.parseColor("#090B10"))
             setPadding(dp(20), dp(14), dp(20), dp(10))
         }
 
         playerContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = LinearLayout.GONE
-            background = GradientDrawable().apply {
-                setColor(Color.BLACK); setStroke(dp(2), Color.parseColor("#22D3EE")); cornerRadius = dp(12).toFloat()
-            }
-            layoutParams = LinearLayout.LayoutParams(-1, dp(190)).apply { bottomMargin = dp(8) }
+            orientation = LinearLayout.VERTICAL; visibility = LinearLayout.GONE
+            background = GradientDrawable().apply { setColor(Color.BLACK); setStroke(dp(2), Color.parseColor("#22D3EE")); cornerRadius = dp(12).toFloat() }
+            layoutParams = LinearLayout.LayoutParams(-1, dp(180)).apply { bottomMargin = dp(8) }
             setOnClickListener { currentInline?.let { openFullScreen(it) } }
         }
         val frame = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
@@ -83,19 +73,14 @@ class BrowserActivity : AppCompatActivity() {
             setOnClickListener { currentInline?.let { openFullScreen(it) } }
         }
         frame.addView(playerView)
-        val fullBtn = TextView(this).apply {
+        frame.addView(TextView(this).apply {
             text = "⛶ Tap again for Full Screen"; textSize = 11f; setTextColor(Color.WHITE)
             background = GradientDrawable().apply { setColor(Color.parseColor("#AA000000")); cornerRadius = dp(8).toFloat() }
             setPadding(dp(8), dp(4), dp(8), dp(4))
-            layoutParams = FrameLayout.LayoutParams(-2, -2).apply {
-                gravity = Gravity.BOTTOM or Gravity.END
-                setMargins(dp(6), dp(6), dp(6), dp(6))
-            }
+            layoutParams = FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.BOTTOM or Gravity.END; setMargins(dp(6), dp(6), dp(6), dp(6)) }
             setOnClickListener { currentInline?.let { openFullScreen(it) } }
-        }
-        frame.addView(fullBtn)
-        playerContainer?.addView(frame)
-        root.addView(playerContainer)
+        })
+        playerContainer?.addView(frame); root.addView(playerContainer)
 
         val topBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         tvHeader = TextView(this).apply {
@@ -103,10 +88,15 @@ class BrowserActivity : AppCompatActivity() {
             textSize = 20f; setTextColor(Color.parseColor("#22D3EE"))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
+        val catBg = GradientDrawable().apply { setColor(Color.parseColor("#4C1D95")); setStroke(dp(2), Color.parseColor("#A855F7")); cornerRadius = dp(16).toFloat() }
         val btnCats = TextView(this).apply {
             text = "☰ Categories"; textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            background = GradientDrawable().apply { setColor(Color.parseColor("#4C1D95")); cornerRadius = dp(16).toFloat() }
-            setPadding(dp(16), dp(8), dp(16), dp(8))
+            background = catBg; setPadding(dp(16), dp(8), dp(16), dp(8))
+            isFocusable = true; isFocusableInTouchMode = false
+            setOnFocusChangeListener { v, f ->
+                catBg.setStroke(dp(if (f) 6 else 2), if (f) Color.WHITE else Color.parseColor("#A855F7"))
+                v.animate().scaleX(if (f) 1.06f else 1f).scaleY(if (f) 1.06f else 1f).setDuration(100).start()
+            }
             setOnClickListener { showCategoriesModal() }
         }
         topBar.addView(tvHeader); topBar.addView(btnCats); root.addView(topBar)
@@ -114,6 +104,7 @@ class BrowserActivity : AppCompatActivity() {
         rvItems = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@BrowserActivity)
             setHasFixedSize(true)
+            isFocusable = false
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(8) }
         }
         mediaAdapter = MediaAdapter(mutableListOf(), guideMode, onClick = { handleItemClick(it) }, onRecord = { showRecordDialog(it) })
@@ -208,22 +199,32 @@ class BrowserActivity : AppCompatActivity() {
         class VH(val box: LinearLayout, val title: TextView, val sub: TextView, val btnRecord: TextView) : RecyclerView.ViewHolder(box)
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-            val ctx = parent.context
-            val d = ctx.resources.displayMetrics.density
+            val ctx = parent.context; val d = ctx.resources.displayMetrics.density
+            val boxBg = GradientDrawable().apply { setColor(Color.parseColor("#111827")); setStroke((2*d).toInt(), Color.parseColor("#334155")); cornerRadius = 16f*d }
             val box = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply { setColor(Color.parseColor("#111827")); setStroke((1*d).toInt(), Color.parseColor("#334155")); cornerRadius = 16f*d }
+                background = boxBg
                 setPadding((14*d).toInt(), (10*d).toInt(), (14*d).toInt(), (10*d).toInt())
                 layoutParams = ViewGroup.MarginLayoutParams(-1, -2).apply { bottomMargin = (8*d).toInt() }
+                isFocusable = true; isFocusableInTouchMode = false
+                setOnFocusChangeListener { v, f ->
+                    boxBg.setStroke(if (f) (6*d).toInt() else (2*d).toInt(), if (f) Color.WHITE else Color.parseColor("#334155"))
+                    v.animate().scaleX(if (f) 1.04f else 1f).scaleY(if (f) 1.04f else 1f).setDuration(80).start()
+                }
             }
             val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
             val t = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 15f }
             val s = TextView(ctx).apply { setTextColor(Color.parseColor("#22D3EE")); textSize = 12f }
             col.addView(t); col.addView(s)
+            val recBg = GradientDrawable().apply { setColor(Color.parseColor("#7F1D1D")); setStroke((2*d).toInt(), Color.parseColor("#EF4444")); cornerRadius = 12f*d }
             val rec = TextView(ctx).apply {
                 text = "⏺ Record"; textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-                background = GradientDrawable().apply { setColor(Color.parseColor("#7F1D1D")); setStroke((2*d).toInt(), Color.parseColor("#EF4444")); cornerRadius = 12f*d }
-                setPadding((12*d).toInt(), (6*d).toInt(), (12*d).toInt(), (6*d).toInt())
+                background = recBg; setPadding((12*d).toInt(), (6*d).toInt(), (12*d).toInt(), (6*d).toInt())
+                isFocusable = true; isFocusableInTouchMode = false
+                setOnFocusChangeListener { v, f ->
+                    recBg.setStroke(if (f) (5*d).toInt() else (2*d).toInt(), if (f) Color.WHITE else Color.parseColor("#EF4444"))
+                    v.animate().scaleX(if (f) 1.08f else 1f).scaleY(if (f) 1.08f else 1f).setDuration(80).start()
+                }
             }
             box.addView(col); box.addView(rec)
             return VH(box, t, s, rec)
@@ -243,6 +244,7 @@ class BrowserActivity : AppCompatActivity() {
             }
             holder.box.setOnClickListener { onClick(item) }
             holder.btnRecord.setOnClickListener { onRecord(item) }
+            if (position == 0) holder.box.post { if (!holder.box.hasFocus()) holder.box.requestFocus() }
         }
 
         override fun getItemCount() = items.size
