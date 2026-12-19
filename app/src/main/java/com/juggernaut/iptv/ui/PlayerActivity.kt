@@ -1,6 +1,9 @@
 package com.juggernaut.iptv.ui
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -16,6 +19,13 @@ class PlayerActivity : AppCompatActivity() {
     private var currentIndex = 0
     private var channelTitle = "Live Stream"
 
+    private val hideHandler = Handler(Looper.getMainLooper())
+    private val hideRunnable = Runnable {
+        if (::binding.isInitialized) {
+            binding.tvOverlayInfo.visibility = View.GONE
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityPlayerBinding.inflate(layoutInflater)
@@ -23,20 +33,20 @@ class PlayerActivity : AppCompatActivity() {
 
         val primaryUrl = intent.getStringExtra("STREAM_URL").orEmpty()
         val fallbacks = intent.getStringArrayListExtra("FALLBACKS").orEmpty()
-        val rawTitle = intent.getStringExtra("TITLE") ?: "Live Stream"
-
-        // Strip any old branding defensively
-        channelTitle = rawTitle
-            .replace("JUGGERNAUT • ", "", ignoreCase = true)
-            .replace("JUGGERNAUT", "", ignoreCase = true)
-            .trim()
-            .ifBlank { "Live Stream" }
+        channelTitle = intent.getStringExtra("TITLE") ?: "Live Stream"
 
         streamQueue.add(primaryUrl)
         streamQueue.addAll(fallbacks)
 
-        binding.tvOverlayInfo.text = channelTitle
+        showOverlay(channelTitle, 4000L)
         startPlayback()
+    }
+
+    private fun showOverlay(text: String, durationMs: Long = 3500L) {
+        binding.tvOverlayInfo.text = text
+        binding.tvOverlayInfo.visibility = View.VISIBLE
+        hideHandler.removeCallbacks(hideRunnable)
+        hideHandler.postDelayed(hideRunnable, durationMs)
     }
 
     private fun startPlayback() {
@@ -50,10 +60,10 @@ class PlayerActivity : AppCompatActivity() {
                 override fun onPlayerError(error: PlaybackException) {
                     if (currentIndex + 1 < streamQueue.size) {
                         currentIndex++
-                        binding.tvOverlayInfo.text = "Switching to backup feed #${currentIndex + 1}..."
+                        showOverlay("Switching to backup feed #${currentIndex + 1}...", 3500L)
                         startPlayback()
                     } else {
-                        binding.tvOverlayInfo.text = "Reconnecting $channelTitle..."
+                        showOverlay("Reconnecting $channelTitle...", 3500L)
                         exo.prepare()
                         exo.playWhenReady = true
                     }
@@ -66,6 +76,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        hideHandler.removeCallbacks(hideRunnable)
         player?.release()
         player = null
     }
