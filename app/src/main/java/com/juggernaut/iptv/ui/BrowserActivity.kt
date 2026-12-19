@@ -110,9 +110,7 @@ class BrowserActivity : AppCompatActivity() {
             setPadding(dp(10), dp(6), dp(10), dp(6))
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { gravity = Gravity.BOTTOM or Gravity.END; margin = dp(8) }
-            setOnClickListener { currentInline?.let { openFullScreen(it) } }
-        }
+           ).apply { gravity = Gravity.BOTTOM or Gravity.END; setMargins(dp(8), dp(8), dp(8), dp(8)) }
         frame.addView(fullBtn)
         playerContainer?.addView(frame)
         root.addView(playerContainer)
