@@ -72,7 +72,7 @@ class TvGuideActivity : AppCompatActivity() {
             setPadding(dp(20), dp(12), dp(20), dp(10))
         }
 
-        // Inline preview pane (shown after first tap)
+        // Inline preview pane
         previewContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = LinearLayout.GONE
@@ -241,8 +241,9 @@ class TvGuideActivity : AppCompatActivity() {
                 val isNow = selectedDayOffset == 0 && now in p.startMs..p.endMs
                 val isPlaying = currentInline?.streamUrl == item.streamUrl
                 val block = TextView(this).apply {
-                    val sf = SimpleDateFormat("HH:mm", Locale.US)
-                    text = "${p.title}\n${sf.format(Date(p.startMs))}–${sf.format(Date(p.endMs))}"
+                    // 12-hour clock format
+                    val sf = SimpleDateFormat("h:mm a", Locale.US)
+                    text = "${p.title}\n${sf.format(Date(p.startMs))} – ${sf.format(Date(p.endMs))}"
                     textSize = 11f; setTextColor(if (isNow || isPlaying) Color.WHITE else Color.parseColor("#CBD5E1"))
                     maxLines = 2; ellipsize = TextUtils.TruncateAt.END
                     setPadding(dp(6), dp(4), dp(4), dp(2))
@@ -272,7 +273,6 @@ class TvGuideActivity : AppCompatActivity() {
         }
     }
 
-    // First tap = small inline preview. Second tap on same channel = full screen.
     private fun handleProgramClick(item: MediaItemModel) {
         if (currentInline?.streamUrl == item.streamUrl && player != null) {
             openFullScreen(item)
