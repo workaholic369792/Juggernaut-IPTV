@@ -12,13 +12,13 @@ import java.util.Locale
 class TimeRulerView(context: Context, private val dpPerMin: Float) : View(context) {
     private val paintText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#94A3B8")
-        textSize = 11f * resources.displayMetrics.scaledDensity
+        textSize = 10f * resources.displayMetrics.scaledDensity
     }
     private val paintTick = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#334155")
         strokeWidth = 1.5f * resources.displayMetrics.density
     }
-    private val fmt = SimpleDateFormat("HH:mm", Locale.US)
+    private val fmt = SimpleDateFormat("h:mm a", Locale.US)
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
