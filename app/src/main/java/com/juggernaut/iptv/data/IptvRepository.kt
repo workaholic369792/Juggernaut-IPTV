@@ -20,11 +20,14 @@ object IptvRepository {
 
     var epgMap: Map<String, EpgList> = emptyMap()
     var detectedEpgUrl: String = ""
-    var epgStatusText: String = "EPG not loaded"
+    var epgStatusText: String = "Built-in guide active"
 
     suspend fun loadAllContent(config: PortalConfig): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
             detectedEpgUrl = ""
+            epgMap = emptyMap()
+            epgStatusText = "Built-in guide active"
+
             if (config.mode == "XTREAM") {
                 val server = PlaylistFetcher.normalizeUrl(config.serverUrl)
                 if (server.isBlank() || config.username.isBlank())
@@ -35,31 +38,21 @@ object IptvRepository {
                 rawVod = PlaylistFetcher.fetchXtream(c, "$base&action=get_vod_streams", ContentType.VOD)
                 rawSeries = PlaylistFetcher.fetchXtream(c, "$base&action=get_series", ContentType.SERIES)
                 if (rawLive.isEmpty() && rawVod.isEmpty() && rawSeries.isEmpty())
-                    return@withContext Result.failure(Exception("No channels found."))
+                    return@withContext Result.failure(Exception("No channels found. Check login."))
             } else {
                 val m3u = PlaylistFetcher.normalizeUrl(config.m3uUrl)
-                if (m3u.isBlank()) return@withContext Result.failure(Exception("Enter M3U URL"))
+                if (m3u.isBlank()) return@withContext Result.failure(Exception("Enter full M3U URL"))
+                if (!m3u.startsWith("http://", true) && !m3u.startsWith("https://", true))
+                    return@withContext Result.failure(Exception("M3U URL must start with http://"))
                 val parsed = PlaylistFetcher.fetchM3uStream(m3u)
-                if (parsed.isEmpty()) return@withContext Result.failure(Exception("No channels loaded"))
+                if (parsed.isEmpty()) return@withContext Result.failure(Exception("No channels loaded from M3U"))
                 rawLive = parsed.filter { it.type == ContentType.LIVE }
                 rawVod = parsed.filter { it.type == ContentType.VOD }
                 rawSeries = parsed.filter { it.type == ContentType.SERIES }
             }
             applyGroupFilter(emptySet())
 
-            val epgUrl = PlaylistFetcher.resolveEpgUrl(config, detectedEpgUrl)
-            if (epgUrl.isNotBlank()) {
-                epgStatusText = "Loading EPG..."
-                val res = runCatching { PlaylistFetcher.loadEpg(epgUrl) }.getOrNull()
-                if (res != null) {
-                    epgMap = res
-                    epgStatusText = "EPG updated: ${res.values.sumOf { it.size }} programs"
-                } else {
-                    epgStatusText = "Built-in guide active"
-                }
-            } else {
-                epgStatusText = "Built-in guide active"
-            }
+            // EPG is NOT loaded during login so playlist never hangs or fails
             Result.success(true)
         } catch (t: Throwable) {
             Result.failure(Exception(t.message ?: "Failed to load playlist"))
@@ -81,7 +74,7 @@ object IptvRepository {
             epgStatusText = "EPG updated: ${res.values.sumOf { it.size }} programs"
             true to epgStatusText
         } else {
-            epgStatusText = "Built-in guide active"
+            epgStatusText = "EPG unavailable — built-in guide active"
             false to epgStatusText
         }
     }
