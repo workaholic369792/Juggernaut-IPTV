@@ -13,14 +13,11 @@ object GuideData {
             set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }
         val start = cal.timeInMillis
-        val end = start + 24 * 60 * 60 * 1000L
-        return start to end
+        return start to start + 24 * 60 * 60 * 1000L
     }
 
     fun getNowAndNext(
-        channelId: String,
-        category: String,
-        channelName: String,
+        channelId: String, category: String, channelName: String,
         epgMap: Map<String, IptvRepository.EpgList>
     ): Pair<String, String> {
         val now = System.currentTimeMillis()
@@ -37,9 +34,7 @@ object GuideData {
     }
 
     fun getPrograms(
-        item: MediaItemModel,
-        dayStartMs: Long,
-        dayEndMs: Long,
+        item: MediaItemModel, dayStartMs: Long, dayEndMs: Long,
         epgMap: Map<String, IptvRepository.EpgList>
     ): List<IptvRepository.GuideProgram> {
         if (epgMap.isNotEmpty()) {
@@ -60,7 +55,7 @@ object GuideData {
 
     private fun buildHardcoded(item: MediaItemModel, start: Long, end: Long): List<IptvRepository.GuideProgram> {
         val titles = showPool(item.category, item.name)
-        val durations = intArrayOf(60, 90, 120, 45, 135, 60)
+        val durations = intArrayOf(120, 180, 90, 150) // fewer blocks = faster guide
         val seed = kotlin.math.abs(item.name.hashCode())
         val out = mutableListOf<IptvRepository.GuideProgram>()
         var cursor = start + ((seed % 30) + 5) * 60_000L
@@ -69,8 +64,7 @@ object GuideData {
         while (cursor < end) {
             val dur = durations[(seed + i) % durations.size]
             val nextEnd = minOf(cursor + dur * 60_000L, end)
-            val title = titles[(seed + i) % titles.size]
-            out.add(IptvRepository.GuideProgram(item.id, title, cursor, nextEnd))
+            out.add(IptvRepository.GuideProgram(item.id, titles[(seed + i) % titles.size], cursor, nextEnd))
             cursor = nextEnd; i++
         }
         return out
@@ -79,13 +73,13 @@ object GuideData {
     private fun showPool(cat: String, name: String): List<String> {
         val k = "$cat $name".lowercase()
         return when {
-            k.contains("a&e") -> listOf("Live PD", "The First 48", "Intervention", "Court Cam", "Crime Stories")
+            k.contains("a&e") -> listOf("Live PD", "The First 48", "Intervention", "Court Cam")
             k.contains("abc") || k.contains("20/20") -> listOf("20/20", "Good Morning America", "World News Tonight", "PrimeTime")
             k.contains("accu") -> listOf("AccuWeather Ahead", "Storm Watch Live", "National Forecast")
             k.contains("amc") -> listOf("Uncle Buck", "The Wizard of Oz", "The Walking Dead", "Better Call Saul")
             k.contains("ahc") || k.contains("heroes") -> listOf("I (Almost Got Away)", "American Heroes", "Combat Rescue")
             k.contains("animal") -> listOf("Treehouse Masters", "The Zoo", "Wild Planet")
-            k.contains("adult swim") -> listOf("Rick and Morty", "Family Guy", "American Dad", "Robot Chicken")
+            k.contains("adult swim") -> listOf("Rick and Morty", "Family Guy", "American Dad")
             k.contains("sport") || k.contains("espn") || k.contains("ufc") ->
                 listOf("Live Sports Center", "Game Day Live", "Championship Replay")
             k.contains("news") || k.contains("cnn") || k.contains("msnbc") ->
