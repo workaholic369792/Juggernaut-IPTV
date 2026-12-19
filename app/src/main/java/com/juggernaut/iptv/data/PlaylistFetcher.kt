@@ -131,8 +131,16 @@ internal object PlaylistFetcher {
             client.newCall(req(url)).execute().use { resp ->
                 if (!resp.isSuccessful) return null to "EPG error: HTTP ${resp.code}"
                 val stream = resp.body?.byteStream() ?: return null to "EPG empty stream"
+                val reader = BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
+                val peek = reader.readLine() ?: return null to "EPG empty"
+
+                // If the EPG URL actually returns an M3U playlist, don't parse as XML
+                if (peek.trimStart().startsWith("#EXTM3U", ignoreCase = true)) {
+                    return null to "EPG URL returns M3U playlist — built-in guide active"
+                }
+
                 val parser = XmlPullParserFactory.newInstance().newPullParser()
-                parser.setInput(SanitizingReader(InputStreamReader(stream, Charsets.UTF_8)))
+                parser.setInput(SanitizingReader(SequenceReader(peek, reader)))
                 val map = HashMap<String, IptvRepository.EpgList>()
                 val aliases = HashMap<String, MutableList<String>>()
                 val f1 = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
@@ -204,5 +212,27 @@ internal object PlaylistFetcher {
     private fun parseTime(raw: String, vararg f: SimpleDateFormat): Long {
         for (fmt in f) { val t = runCatching { fmt.parse(raw)?.time }.getOrNull(); if (t != null) return t }
         return 0L
+    }
+
+    // Replays the already-read first line, then continues reading the rest of the stream
+    private class SequenceReader(private val firstLine: String, private val reader: BufferedReader) : java.io.Reader() {
+        private var pos = 0
+        private var firstConsumed = false
+
+        override fun read(cbuf: CharArray, off: Int, len: Int): Int {
+            if (!firstConsumed) {
+                val s = firstLine + "\n"
+                val toCopy = minOf(len, s.length - pos)
+                s.toCharArray(pos, pos + toCopy).copyInto(cbuf, off)
+                pos += toCopy
+                if (pos >= s.length) firstConsumed = true
+                return toCopy
+            }
+            return reader.read(cbuf, off, len)
+        }
+
+        override fun close() {
+            reader.close()
+        }
     }
 }
