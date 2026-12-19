@@ -13,14 +13,23 @@ import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 data class SportsEvent(
-    val league: String, val title: String, val leftCode: String, val rightCode: String,
-    val dateHeader: String, val timeText: String, val scoreOrVs: String, val startMs: Long
+    val league: String,
+    val title: String,
+    val leftCode: String,
+    val rightCode: String,
+    val dateHeader: String,
+    val timeText: String,
+    val scoreOrVs: String,
+    val startMs: Long,
+    val broadcasts: List<String> = emptyList()
 )
 
 object SportsFetcher {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
-        .followRedirects(true).build()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
 
     private const val KEY = "123"
     private const val UFC_ID = "4443"
@@ -29,8 +38,10 @@ object SportsFetcher {
     data class WeekRange(val header: String, val espnParam: String)
 
     private fun todayStart(): Long = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
     }.timeInMillis
 
     fun getWeekRange(weekOffset: Int): WeekRange {
@@ -39,8 +50,10 @@ object SportsFetcher {
         val p = SimpleDateFormat("yyyyMMdd", Locale.US)
 
         val startCal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
             if (off > 0) {
                 add(Calendar.DAY_OF_YEAR, off * 7)
                 val dow = get(Calendar.DAY_OF_WEEK)
@@ -64,7 +77,7 @@ object SportsFetcher {
         val raw = when (key) {
             "NFL" -> fetchEspnWeek("football/nfl", range.espnParam, "NFL")
                 .ifEmpty { fetchEspnCurrent("football/nfl", "NFL") }
-                .ifEmpty { fallbackGeneric("NFL", listOf("NFL Sunday Slate: Week 16", "NFL Primetime Matchup", "NFL Divisional Showcase")) }
+                .ifEmpty { fallbackGeneric("NFL", listOf("NFL Sunday Slate", "NFL Primetime Matchup", "NFL Divisional Showcase"), listOf("CBS", "FOX", "NBC", "ESPN")) }
             "NBA" -> fetchEspnWeek("basketball/nba", range.espnParam, "NBA")
                 .ifEmpty { fetchEspnCurrent("basketball/nba", "NBA") }
                 .ifEmpty { fallbackBasketball("NBA") }
@@ -80,13 +93,13 @@ object SportsFetcher {
                 .ifEmpty { fallbackMma("PFL") }
             "SOCCER" -> fetchSoccerWeek(range.espnParam)
                 .ifEmpty { fetchEspnCurrent("soccer/eng.1", "SOCCER") }
-                .ifEmpty { fallbackGeneric("SOCCER", listOf("Premier League Matchday", "La Liga Showcase", "Champions League Fixture")) }
+                .ifEmpty { fallbackGeneric("SOCCER", listOf("Premier League Matchday", "La Liga Showcase", "Champions League Fixture"), listOf("ESPN", "USA", "PPV")) }
             "GOLF" -> fetchGolfWeek(range.espnParam)
                 .ifEmpty { fetchEspnCurrent("golf/pga", "GOLF") }
-                .ifEmpty { fallbackGeneric("GOLF", listOf("PGA Tour: Round 3", "PGA Tour: Final Round", "DP World Tour Event")) }
+                .ifEmpty { fallbackGeneric("GOLF", listOf("PGA Tour: Round 3", "PGA Tour: Final Round", "DP World Tour Event"), listOf("CBS", "NBC", "ESPN")) }
             "TENNIS" -> fetchTennisWeek(range.espnParam)
                 .ifEmpty { fetchEspnCurrent("tennis/atp", "TENNIS") }
-                .ifEmpty { fallbackGeneric("TENNIS", listOf("ATP Tour Match", "WTA Tour Match", "Grand Slam Exhibition")) }
+                .ifEmpty { fallbackGeneric("TENNIS", listOf("ATP Tour Match", "WTA Tour Match", "Grand Slam Exhibition"), listOf("ESPN", "Tennis Channel")) }
             "BOWLING" -> fallbackBowling()
             else -> emptyList()
         }
@@ -141,6 +154,19 @@ object SportsFetcher {
             val st = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("state") ?: "pre"
             val det = comp?.optJSONObject("status")?.optJSONObject("type")?.optString("shortDetail") ?: ""
 
+            val broadcasts = buildList {
+                val bArr = comp?.optJSONArray("broadcasts")
+                if (bArr != null) {
+                    for (bi in 0 until bArr.length()) {
+                        val names = bArr.optJSONObject(bi)?.optJSONArray("names") ?: continue
+                        for (ni in 0 until names.length()) {
+                            val n = names.optString(ni).trim()
+                            if (n.isNotEmpty()) add(n)
+                        }
+                    }
+                }
+            }.distinct()
+
             if (league == "NASCAR") {
                 lc = "NSC"; rc = "CAR"
                 score = when (st) {
@@ -162,18 +188,30 @@ object SportsFetcher {
                 startMs > 0 -> timeFmt.format(Date(startMs))
                 else -> ""
             }
-            out.add(SportsEvent(league, name, lc, rc, if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming", tt, score, startMs))
+            out.add(
+                SportsEvent(
+                    league = league,
+                    title = name,
+                    leftCode = lc,
+                    rightCode = rc,
+                    dateHeader = if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming",
+                    timeText = tt,
+                    scoreOrVs = score,
+                    startMs = startMs,
+                    broadcasts = broadcasts
+                )
+            )
         }
         return out
     }
 
-    private fun fallbackGeneric(league: String, titles: List<String>): List<SportsEvent> {
+    private fun fallbackGeneric(league: String, titles: List<String>, broadcasts: List<String>): List<SportsEvent> {
         val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
         val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
         val base = todayStart()
         return titles.mapIndexed { idx, t ->
             val ms = base + TimeUnit.DAYS.toMillis(idx.toLong()) + TimeUnit.HOURS.toMillis(15)
-            SportsEvent(league, t, league.take(3), "LIVE", dayFmt.format(Date(ms)), timeFmt.format(Date(ms)), "VS", ms)
+            SportsEvent(league, t, league.take(3), "LIVE", dayFmt.format(Date(ms)), timeFmt.format(Date(ms)), "VS", ms, broadcasts)
         }
     }
 
@@ -186,12 +224,13 @@ object SportsFetcher {
         val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
         val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
         val base = todayStart()
+        val broadcasts = if (league == "NBA") listOf("ESPN", "TNT", "ABC") else listOf("ESPN", "NBA TV")
         return titles.mapIndexed { idx, t ->
             val ms = base + TimeUnit.DAYS.toMillis((idx + 1).toLong()) + TimeUnit.HOURS.toMillis(20)
             val parts = t.split("vs", ignoreCase = true)
             val a = parts.getOrNull(0)?.trim()?.take(3)?.uppercase() ?: "AW"
             val b = parts.getOrNull(1)?.trim()?.take(3)?.uppercase() ?: "HM"
-            SportsEvent(league, t, a, b, dayFmt.format(Date(ms)), timeFmt.format(Date(ms)), "VS", ms)
+            SportsEvent(league, t, a, b, dayFmt.format(Date(ms)), timeFmt.format(Date(ms)), "VS", ms, broadcasts)
         }
     }
 
@@ -200,7 +239,7 @@ object SportsFetcher {
             "NASCAR Cup Series: Daytona 500", "NASCAR Cup Series: Bristol Night Race",
             "NASCAR Cup Series: Charlotte 600", "NASCAR Cup Series: Phoenix Championship"
         )
-        return fallbackGeneric("NASCAR", titles)
+        return fallbackGeneric("NASCAR", titles, listOf("FOX", "FS1", "NBC"))
     }
 
     private fun fetchSoccerWeek(range: String): List<SportsEvent> {
@@ -238,9 +277,14 @@ object SportsFetcher {
                     val ev = arr.optJSONObject(i) ?: continue
                     val title = ev.optString("name", "Tennis Match")
                     val startMs = parseIso(ev.optString("date", ""), iso1, iso2)
-                    out.add(SportsEvent("TENNIS", title, "ATP", "WTA",
-                        if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming",
-                        if (startMs > 0) timeFmt.format(Date(startMs)) else "", "VS", startMs))
+                    out.add(
+                        SportsEvent(
+                            "TENNIS", title, "ATP", "WTA",
+                            if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming",
+                            if (startMs > 0) timeFmt.format(Date(startMs)) else "", "VS", startMs,
+                            listOf("ESPN", "Tennis Channel")
+                        )
+                    )
                 }
             }
             start.add(Calendar.DAY_OF_YEAR, 1)
@@ -250,7 +294,7 @@ object SportsFetcher {
 
     private fun fallbackBowling(): List<SportsEvent> {
         val titles = listOf("PBA Tour: World Championship", "PBA Players Championship", "PWBA Tour: Major", "World Bowling Championships")
-        return fallbackGeneric("BOWLING", titles)
+        return fallbackGeneric("BOWLING", titles, listOf("FOX", "FS1", "ESPN"))
     }
 
     private fun fetchJson(url: String): JSONObject? = try {
@@ -291,9 +335,14 @@ object SportsFetcher {
             val ev = arr.optJSONObject(i) ?: continue
             val title = ev.optString("strEvent", "MMA Event")
             val startMs = parseDate(ev.optString("dateEvent", ""), ev.optString("strTime", ""), dFmt, tFmt)
-            out.add(SportsEvent(league, title, fighterCode(title, 0), fighterCode(title, 1),
-                if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming",
-                if (startMs > 0) timeFmt.format(Date(startMs)) else "", "VS", startMs))
+            out.add(
+                SportsEvent(
+                    league, title, fighterCode(title, 0), fighterCode(title, 1),
+                    if (startMs > 0) dayFmt.format(Date(startMs)) else "Upcoming",
+                    if (startMs > 0) timeFmt.format(Date(startMs)) else "", "VS", startMs,
+                    listOf("PPV", "Events", "ESPN")
+                )
+            )
         }
         return out
     }
@@ -306,7 +355,7 @@ object SportsFetcher {
             "PFL World Tournament: Semifinals", "PFL Champions Series: Main Card",
             "PFL Europe: Title Night", "PFL World Championship Finals"
         )
-        return fallbackGeneric(league, titles)
+        return fallbackGeneric(league, titles, listOf("PPV", "Events", "ESPN"))
     }
 
     private fun fighterCode(title: String, idx: Int): String {
