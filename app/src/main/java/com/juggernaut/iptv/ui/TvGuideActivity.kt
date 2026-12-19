@@ -19,6 +19,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.media3.common.MediaItem
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
 import com.juggernaut.iptv.model.MediaItemModel
@@ -53,6 +56,11 @@ class TvGuideActivity : AppCompatActivity() {
     private lateinit var svRight: ScrollView
     private lateinit var nowLine: View
 
+    private var player: ExoPlayer? = null
+    private var previewContainer: LinearLayout? = null
+    private var previewView: PlayerView? = null
+    private var currentInline: MediaItemModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = PrefsManager(this)
@@ -61,12 +69,50 @@ class TvGuideActivity : AppCompatActivity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#070B12"))
-            setPadding(dp(20), dp(16), dp(20), dp(10))
+            setPadding(dp(20), dp(12), dp(20), dp(10))
         }
+
+        // Inline preview pane (shown after first tap)
+        previewContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = LinearLayout.GONE
+            background = GradientDrawable().apply {
+                setColor(Color.BLACK)
+                setStroke(dp(2), Color.parseColor("#22D3EE"))
+                cornerRadius = dp(12).toFloat()
+            }
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(180)
+            ).apply { bottomMargin = dp(8) }
+            setOnClickListener { currentInline?.let { openFullScreen(it) } }
+        }
+        val frame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        previewView = PlayerView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setOnClickListener { currentInline?.let { openFullScreen(it) } }
+        }
+        frame.addView(previewView)
+        val hint = TextView(this).apply {
+            text = "⛶ Tap again for Full Screen"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            background = GradientDrawable().apply { setColor(Color.parseColor("#AA000000")); cornerRadius = dp(8).toFloat() }
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                gravity = Gravity.BOTTOM or Gravity.END; margin = dp(6)
+            }
+            setOnClickListener { currentInline?.let { openFullScreen(it) } }
+        }
+        frame.addView(hint)
+        previewContainer?.addView(frame)
+        root.addView(previewContainer)
 
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(TextView(this).apply {
-            text = "TV Guide"; textSize = 24f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
+            text = "TV Guide"; textSize = 22f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         top.addView(iconBtn("🔍") { showSearch() })
@@ -82,7 +128,7 @@ class TvGuideActivity : AppCompatActivity() {
 
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(8) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(6) }
         }
         val leftCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -139,8 +185,7 @@ class TvGuideActivity : AppCompatActivity() {
         llGroups.removeAllViews()
         val groups = listOf("ALL") + allChannels.map { it.category.ifBlank { "General" } }.distinct().sorted()
         groups.forEach { g ->
-            val active = g == selectedGroup
-            llGroups.addView(pill(if (g == "ALL") "All Groups" else g, active) {
+            llGroups.addView(pill(if (g == "ALL") "All Groups" else g, g == selectedGroup) {
                 selectedGroup = g; limit = 100; buildGroups(); buildRows()
             })
         }
@@ -160,8 +205,7 @@ class TvGuideActivity : AppCompatActivity() {
         val q = searchQuery.trim().lowercase()
         val list = allChannels.filter { item ->
             val g = item.category.ifBlank { "General" }
-            (selectedGroup == "ALL" || g == selectedGroup) &&
-                    (q.isEmpty() || item.name.lowercase().contains(q))
+            (selectedGroup == "ALL" || g == selectedGroup) && (q.isEmpty() || item.name.lowercase().contains(q))
         }
         llLeft.removeAllViews(); llRight.removeAllViews()
         val (dStart, dEnd) = IptvRepository.getDayBounds(selectedDayOffset)
@@ -178,7 +222,7 @@ class TvGuideActivity : AppCompatActivity() {
             cell.addView(TextView(this).apply {
                 text = initials(item.name); textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
                 background = GradientDrawable().apply { setColor(colorFor(item.name)); cornerRadius = dp(8).toFloat() }
-                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(8) }
+                layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(8) }
             })
             cell.addView(TextView(this).apply {
                 text = item.name; textSize = 12f; setTextColor(Color.WHITE); maxLines = 2; ellipsize = TextUtils.TruncateAt.END
@@ -195,19 +239,29 @@ class TvGuideActivity : AppCompatActivity() {
                 val eMin = ((p.endMs - dStart) / 60_000.0).coerceIn(sMin, 1440.0)
                 val dur = (eMin - sMin).coerceAtLeast(15.0)
                 val isNow = selectedDayOffset == 0 && now in p.startMs..p.endMs
+                val isPlaying = currentInline?.streamUrl == item.streamUrl
                 val block = TextView(this).apply {
                     val sf = SimpleDateFormat("HH:mm", Locale.US)
                     text = "${p.title}\n${sf.format(Date(p.startMs))}–${sf.format(Date(p.endMs))}"
-                    textSize = 11f; setTextColor(if (isNow) Color.WHITE else Color.parseColor("#CBD5E1"))
+                    textSize = 11f; setTextColor(if (isNow || isPlaying) Color.WHITE else Color.parseColor("#CBD5E1"))
                     maxLines = 2; ellipsize = TextUtils.TruncateAt.END
                     setPadding(dp(6), dp(4), dp(4), dp(2))
                     background = GradientDrawable().apply {
-                        setColor(if (isNow) Color.parseColor("#122D42") else Color.parseColor("#121B29"))
-                        setStroke(if (isNow) dp(2) else dp(1), if (isNow) Color.parseColor("#22D3EE") else Color.parseColor("#263449"))
+                        setColor(
+                            when {
+                                isPlaying -> Color.parseColor("#164E63")
+                                isNow -> Color.parseColor("#122D42")
+                                else -> Color.parseColor("#121B29")
+                            }
+                        )
+                        setStroke(
+                            if (isPlaying || isNow) dp(2) else dp(1),
+                            if (isPlaying) Color.WHITE else if (isNow) Color.parseColor("#22D3EE") else Color.parseColor("#263449")
+                        )
                         cornerRadius = dp(8).toFloat()
                     }
                     isFocusable = true; isFocusableInTouchMode = false
-                    setOnClickListener { play(item) }
+                    setOnClickListener { handleProgramClick(item) }
                     setOnLongClickListener { record(item, p); true }
                 }
                 row.addView(block, FrameLayout.LayoutParams(dp((dur * dpPerMin).toInt()).coerceAtLeast(dp(28)), dp(rowH - 8)).apply {
@@ -216,6 +270,59 @@ class TvGuideActivity : AppCompatActivity() {
             }
             llRight.addView(row)
         }
+    }
+
+    // First tap = small inline preview. Second tap on same channel = full screen.
+    private fun handleProgramClick(item: MediaItemModel) {
+        if (currentInline?.streamUrl == item.streamUrl && player != null) {
+            openFullScreen(item)
+        } else {
+            playInline(item)
+        }
+    }
+
+    private fun playInline(item: MediaItemModel) {
+        prefs.addRecentItem(item)
+        if (player == null) player = ExoPlayer.Builder(this).build()
+        previewView?.player = player
+        player?.let {
+            it.setMediaItem(MediaItem.fromUri(item.streamUrl))
+            it.prepare()
+            it.playWhenReady = true
+        }
+        currentInline = item
+        previewContainer?.visibility = LinearLayout.VISIBLE
+        buildRows()
+    }
+
+    private fun openFullScreen(item: MediaItemModel) {
+        player?.pause()
+        startActivity(Intent(this, PlayerActivity::class.java).apply {
+            putExtra("STREAM_URL", item.streamUrl)
+            putExtra("TITLE", item.name)
+            putStringArrayListExtra("FALLBACKS", ArrayList(item.fallbackUrls))
+        })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (currentInline != null && player != null) {
+            player?.pause()
+            currentInline = null
+            previewContainer?.visibility = LinearLayout.GONE
+            buildRows()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        player?.pause()
+    }
+
+    override fun onDestroy() {
+        player?.release()
+        player = null
+        super.onDestroy()
     }
 
     private fun updateNow() {
@@ -233,18 +340,14 @@ class TvGuideActivity : AppCompatActivity() {
         }
     }
 
-    private fun play(item: MediaItemModel) {
-        prefs.addRecentItem(item)
-        startActivity(Intent(this, PlayerActivity::class.java).apply {
-            putExtra("STREAM_URL", item.streamUrl); putExtra("TITLE", item.name)
-        })
-    }
-
     private fun record(item: MediaItemModel, p: IptvRepository.GuideProgram) {
         val now = System.currentTimeMillis()
         val s = maxOf(now, p.startMs)
         val e = if (p.endMs > s) p.endMs else s + 3600_000L
-        RecordingManager.scheduleRecording(this, ScheduledRecording("rec_${now}", "${item.name} - ${p.title}", item.streamUrl, s, e, if (s <= now + 2000) "RECORDING" else "SCHEDULED"))
+        RecordingManager.scheduleRecording(
+            this,
+            ScheduledRecording("rec_${now}", "${item.name} - ${p.title}", item.streamUrl, s, e, if (s <= now + 2000) "RECORDING" else "SCHEDULED")
+        )
         Toast.makeText(this, "Scheduled: ${p.title}", Toast.LENGTH_SHORT).show()
     }
 
