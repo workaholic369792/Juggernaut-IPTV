@@ -6,6 +6,10 @@ import java.util.Calendar
 
 object GuideData {
 
+    fun normKey(s: String): String = s.lowercase()
+        .replace(Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264)\\b"), "")
+        .replace(Regex("[^a-z0-9]"), "")
+
     fun getDayBounds(dayOffset: Int): Pair<Long, Long> {
         val cal = Calendar.getInstance().apply {
             add(Calendar.DAY_OF_YEAR, dayOffset)
@@ -38,9 +42,24 @@ object GuideData {
         epgMap: Map<String, IptvRepository.EpgList>
     ): List<IptvRepository.GuideProgram> {
         if (epgMap.isNotEmpty()) {
-            val ids = listOf(item.epgChannelId, item.name).filter { it.isNotBlank() }
-            for (id in ids) {
-                val list = epgMap[id] ?: epgMap.entries.firstOrNull { it.key.equals(id, true) }?.value
+            val candidates = mutableListOf<String>()
+            if (item.epgChannelId.isNotBlank()) {
+                candidates.add(item.epgChannelId.lowercase())
+                candidates.add(normKey(item.epgChannelId))
+            }
+            if (item.name.isNotBlank()) {
+                candidates.add(item.name.lowercase())
+                val short = item.name.substringAfter(":").trim()
+                if (short.isNotBlank()) {
+                    candidates.add(short.lowercase())
+                    candidates.add(normKey(short))
+                }
+                candidates.add(normKey(item.name))
+            }
+            for (id in candidates) {
+                if (id.isBlank()) continue
+                val list = epgMap[id]
+                    ?: epgMap.entries.firstOrNull { it.key.equals(id, true) }?.value
                 if (!list.isNullOrEmpty()) {
                     val overlap = list
                         .filter { it.endTimeMs > dayStartMs && it.startTimeMs < dayEndMs }
@@ -55,7 +74,7 @@ object GuideData {
 
     private fun buildHardcoded(item: MediaItemModel, start: Long, end: Long): List<IptvRepository.GuideProgram> {
         val titles = showPool(item.category, item.name)
-        val durations = intArrayOf(120, 180, 90, 150) // fewer blocks = faster guide
+        val durations = intArrayOf(120, 180, 90, 150)
         val seed = kotlin.math.abs(item.name.hashCode())
         val out = mutableListOf<IptvRepository.GuideProgram>()
         var cursor = start + ((seed % 30) + 5) * 60_000L
