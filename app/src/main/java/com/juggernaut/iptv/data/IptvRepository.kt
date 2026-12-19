@@ -34,10 +34,8 @@ object IptvRepository {
                     return@withContext Result.failure(Exception("Enter Server URL, Username, and Password"))
                 val c = config.copy(serverUrl = server)
                 val base = "$server/player_api.php?username=${config.username}&password=${config.password}"
-                // Only load LIVE streams on login to avoid huge VOD JSON memory crash
                 rawLive = runCatching { PlaylistFetcher.fetchXtreamLive(c, "$base&action=get_live_streams") }.getOrElse { emptyList() }
-                rawVod = emptyList()
-                rawSeries = emptyList()
+                rawVod = emptyList(); rawSeries = emptyList()
                 if (rawLive.isEmpty())
                     return@withContext Result.failure(Exception("No live channels found. Check Xtream login."))
             } else {
@@ -67,7 +65,17 @@ object IptvRepository {
             return@withContext false to epgStatusText
         }
         epgStatusText = "Refreshing EPG..."
-        val res = runCatching { PlaylistFetcher.loadEpg(epgUrl) }.getOrNull()
+        val active = liveItems.ifEmpty { rawLive }
+        val allowed = HashSet<String>()
+        active.forEach {
+            if (it.epgChannelId.isNotBlank()) allowed.add(it.epgChannelId.lowercase())
+            if (it.name.isNotBlank()) {
+                allowed.add(it.name.lowercase())
+                val short = it.name.substringAfter(":").trim()
+                if (short.isNotBlank()) allowed.add(short.lowercase())
+            }
+        }
+        val res = runCatching { PlaylistFetcher.loadEpg(epgUrl, allowed) }.getOrNull()
         if (res != null) {
             epgMap = res
             epgStatusText = "EPG updated: ${res.values.sumOf { it.size }} programs"
