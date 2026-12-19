@@ -96,15 +96,26 @@ class TvGuideActivity : AppCompatActivity() {
         }
         frame.addView(previewView)
         val hint = TextView(this).apply {
-            text = "⛶ Tap again for Full Screen"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { setColor(Color.parseColor("#AA000000")); cornerRadius = dp(8).toFloat() }
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                layoutParams = FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.BOTTOM or Gravity.END; setMargins(dp(6), dp(6), dp(6), dp(6)) }
-            setOnClickListener { currentInline?.let { openFullScreen(it) } }
-        }
+    text = "⛶ Tap again for Full Screen"
+    textSize = 11f
+    setTextColor(Color.WHITE)
+    background = GradientDrawable().apply {
+        setColor(Color.parseColor("#AA000000"))
+        cornerRadius = dp(8).toFloat()
+    }
+    setPadding(dp(8), dp(4), dp(8), dp(4))
+    layoutParams = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT
+    ).apply {
+        gravity = Gravity.BOTTOM or Gravity.END
+        setMargins(dp(6), dp(6), dp(6), dp(6))
+    }
+    setOnClickListener { currentInline?.let { openFullScreen(it) } }
+}
+frame.addView(hint)
+previewContainer?.addView(frame)
+root.addView(previewContainer)
         frame.addView(hint)
         previewContainer?.addView(frame)
         root.addView(previewContainer)
