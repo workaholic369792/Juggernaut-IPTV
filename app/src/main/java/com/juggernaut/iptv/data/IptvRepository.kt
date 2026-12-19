@@ -46,15 +46,20 @@ object IptvRepository {
                 rawSeries = parsed.filter { it.type == ContentType.SERIES }
             }
             applyGroupFilter(emptySet())
-            val res = runCatching { PlaylistFetcher.loadEpg(epgUrl) }.getOrNull()
+
+            val epgUrl = PlaylistFetcher.resolveEpgUrl(config, detectedEpgUrl)
             if (epgUrl.isNotBlank()) {
                 epgStatusText = "Loading EPG..."
-                val res = PlaylistFetcher.loadEpg(epgUrl)
+                val res = runCatching { PlaylistFetcher.loadEpg(epgUrl) }.getOrNull()
                 if (res != null) {
                     epgMap = res
                     epgStatusText = "EPG updated: ${res.values.sumOf { it.size }} programs"
-                } else epgStatusText = "Built-in guide active"
-            } else epgStatusText = "Built-in guide active"
+                } else {
+                    epgStatusText = "Built-in guide active"
+                }
+            } else {
+                epgStatusText = "Built-in guide active"
+            }
             Result.success(true)
         } catch (t: Throwable) {
             Result.failure(Exception(t.message ?: "Failed to load playlist"))
@@ -84,6 +89,12 @@ object IptvRepository {
     fun getAllLiveGroups(): List<String> =
         rawLive.map { it.category.ifBlank { "General" } }.distinct().sorted()
 
+    fun getAllVodGroups(): List<String> =
+        rawVod.map { it.category.ifBlank { "General" } }.distinct().sorted()
+
+    fun getAllSeriesGroups(): List<String> =
+        rawSeries.map { it.category.ifBlank { "General" } }.distinct().sorted()
+
     fun applyGroupFilter(selectedLiveGroups: Set<String>) {
         liveItems = if (selectedLiveGroups.isEmpty()) rawLive
         else rawLive.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
@@ -91,7 +102,8 @@ object IptvRepository {
             vodItems = rawVod.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
             seriesItems = rawSeries.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
         } else {
-            vodItems = rawVod; seriesItems = rawSeries
+            vodItems = rawVod
+            seriesItems = rawSeries
         }
     }
 
