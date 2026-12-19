@@ -22,6 +22,18 @@ object IptvRepository {
     var detectedEpgUrl: String = ""
     var epgStatusText: String = "Built-in guide active"
 
+    fun clearAll() {
+        rawLive = emptyList()
+        rawVod = emptyList()
+        rawSeries = emptyList()
+        liveItems = emptyList()
+        vodItems = emptyList()
+        seriesItems = emptyList()
+        epgMap = emptyMap()
+        detectedEpgUrl = ""
+        epgStatusText = "Built-in guide active"
+    }
+
     suspend fun loadAllContent(config: PortalConfig): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
             detectedEpgUrl = ""
@@ -35,9 +47,10 @@ object IptvRepository {
                 val c = config.copy(serverUrl = server)
                 val base = "$server/player_api.php?username=${config.username}&password=${config.password}"
                 rawLive = runCatching { PlaylistFetcher.fetchXtreamLive(c, "$base&action=get_live_streams") }.getOrElse { emptyList() }
-                rawVod = emptyList(); rawSeries = emptyList()
-                if (rawLive.isEmpty())
-                    return@withContext Result.failure(Exception("No live channels found. Check Xtream login."))
+                rawVod = runCatching { PlaylistFetcher.fetchXtreamVod(c, "$base&action=get_vod_streams") }.getOrElse { emptyList() }
+                rawSeries = emptyList()
+                if (rawLive.isEmpty() && rawVod.isEmpty())
+                    return@withContext Result.failure(Exception("No channels found. Check Xtream login."))
             } else {
                 val m3u = PlaylistFetcher.normalizeUrl(config.m3uUrl)
                 if (m3u.isBlank() || (!m3u.startsWith("http://", true) && !m3u.startsWith("https://", true)))
