@@ -8,8 +8,6 @@ import com.juggernaut.iptv.model.PortalConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.text.SimpleDateFormat
@@ -20,6 +18,8 @@ internal object PlaylistFetcher {
     private const val MAX_LIVE = 15000
     private const val MAX_VOD = 1500
     private const val MAX_SERIES = 500
+    private const val MAX_EPG_PROGRAMS = 150000
+    private const val MAX_PER_CHANNEL = 400
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -124,31 +124,72 @@ internal object PlaylistFetcher {
         return if (e == -1) "" else line.substring(vs, e)
     }
 
-    fun loadEpg(url: String): Map<String, IptvRepository.EpgList>? {
+    fun loadEpg(url: String, allowedKeys: Set<String>): Map<String, IptvRepository.EpgList>? {
         return try {
             client.newCall(req(url)).execute().use { resp ->
                 if (!resp.isSuccessful) return null
                 val stream = resp.body?.byteStream() ?: return null
-                val parser = XmlPullParserFactory.newInstance().newPullParser()
-                parser.setInput(stream, "UTF-8")
                 val map = HashMap<String, IptvRepository.EpgList>()
                 val f1 = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
                 val f2 = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
-                var ev = parser.eventType; var ch = ""; var st = 0L; var en = 0L; var title = ""
-                while (ev != XmlPullParser.END_DOCUMENT) {
-                    if (ev == XmlPullParser.START_TAG) {
-                        if (parser.name == "programme") {
-                            ch = parser.getAttributeValue(null, "channel") ?: ""
-                            st = parseTime(parser.getAttributeValue(null, "start") ?: "", f1, f2)
-                            en = parseTime(parser.getAttributeValue(null, "stop") ?: "", f1, f2)
-                            title = ""
-                        } else if (parser.name == "title") {
-                            title = runCatching { parser.nextText() }.getOrDefault("")
+                val f3 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+                val now = System.currentTimeMillis()
+                val minTime = now - 36 * 3600_000L
+                val maxTime = now + 60 * 3600_000L
+                var total = 0
+                var ch = ""; var st = 0L; var en = 0L
+                var title = ""; var collecting = false
+                val titleBuf = StringBuilder()
+
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
+                    for (line in lines) {
+                        if (total >= MAX_EPG_PROGRAMS) break
+                        if (line.contains("<programme", true)) {
+                            val tagEnd = line.indexOf('>')
+                            val tag = if (tagEnd > 0) line.substring(0, tagEnd) else line
+                            ch = attr(tag, "channel")
+                            st = parseTime(attr(tag, "start"), f1, f2, f3)
+                            en = parseTime(attr(tag, "stop"), f1, f2, f3)
+                            title = ""; titleBuf.setLength(0); collecting = false
                         }
-                    } else if (ev == XmlPullParser.END_TAG && parser.name == "programme" && ch.isNotBlank() && title.isNotBlank()) {
-                        map.getOrPut(ch) { IptvRepository.EpgList() }.add(EpgProgram(ch, title, "", st, en))
+                        val ti = line.indexOf("<title", 0, true)
+                        if (ti != -1) {
+                            val gt = line.indexOf('>', ti)
+                            if (gt != -1) {
+                                val close = line.indexOf("</title>", gt, true)
+                                if (close != -1) {
+                                    title = unescape(line.substring(gt + 1, close))
+                                } else {
+                                    collecting = true; titleBuf.setLength(0)
+                                    titleBuf.append(line.substring(gt + 1))
+                                }
+                            }
+                        } else if (collecting) {
+                            val close = line.indexOf("</title>", 0, true)
+                            if (close != -1) {
+                                titleBuf.append(line, 0, close)
+                                title = unescape(titleBuf.toString())
+                                collecting = false
+                            } else {
+                                titleBuf.append(' ').append(line.trim())
+                            }
+                        }
+                        if (line.contains("</programme>", true)) {
+                            if (ch.isNotBlank() && title.isNotBlank()) {
+                                val key = ch.lowercase()
+                                val allowed = allowedKeys.isEmpty() || allowedKeys.contains(key)
+                                val inWindow = en > minTime && st < maxTime
+                                if (allowed && inWindow) {
+                                    val list = map.getOrPut(ch) { IptvRepository.EpgList() }
+                                    if (list.size < MAX_PER_CHANNEL) {
+                                        list.add(EpgProgram(ch, title.trim(), "", st, en))
+                                        total++
+                                    }
+                                }
+                            }
+                            ch = ""; title = ""; collecting = false; titleBuf.setLength(0)
+                        }
                     }
-                    ev = parser.next()
                 }
                 if (map.isNotEmpty()) map else null
             }
@@ -156,6 +197,14 @@ internal object PlaylistFetcher {
             null
         }
     }
+
+    private fun unescape(s: String): String = s
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
 
     private fun parseTime(raw: String, vararg f: SimpleDateFormat): Long {
         for (fmt in f) { val t = runCatching { fmt.parse(raw)?.time }.getOrNull(); if (t != null) return t }
