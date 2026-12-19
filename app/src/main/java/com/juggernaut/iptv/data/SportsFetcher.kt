@@ -61,7 +61,6 @@ object SportsFetcher {
         list.sortedBy { it.startMs }
     }
 
-    // Fetches NFL games day-by-day for the week (ESPN rejects date ranges)
     private fun fetchEspnWeek(path: String, datesRange: String, league: String): List<SportsEvent> {
         val days = datesRange.split("-")
         if (days.size != 2) return emptyList()
@@ -82,7 +81,8 @@ object SportsFetcher {
     }
 
     private fun fetchEspnDay(path: String, date: String, league: String): List<SportsEvent> {
-        val url = "https://site.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$date"
+        // Use site.web.api.espn.com — the standard site.api.espn.com is often blocked on mobile
+        val url = "https://site.web.api.espn.com/apis/site/v2/sports/$path/scoreboard?dates=$date"
         val root = fetchJson(url) ?: return emptyList()
         val arr = root.optJSONArray("events") ?: return emptyList()
         val out = mutableListOf<SportsEvent>()
@@ -124,7 +124,10 @@ object SportsFetcher {
     }
 
     private fun fetchJson(url: String): JSONObject? = try {
-        val req = Request.Builder().url(url).header("User-Agent", "Juggernaut/3.0").build()
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+            .build()
         client.newCall(req).execute().use { r ->
             if (!r.isSuccessful) return null
             val b = r.body?.string() ?: return null
