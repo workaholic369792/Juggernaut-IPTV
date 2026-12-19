@@ -28,22 +28,44 @@ object SportsFetcher {
 
     data class WeekRange(val header: String, val espnParam: String)
 
+    private fun todayStart(): Long = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
     fun getWeekRange(weekOffset: Int): WeekRange {
-        val cal = Calendar.getInstance().apply {
-            add(Calendar.DAY_OF_YEAR, weekOffset * 7)
+        val off = if (weekOffset < 0) 0 else weekOffset
+        val f = SimpleDateFormat("MM/dd/yyyy", Locale.US)
+        val p = SimpleDateFormat("yyyyMMdd", Locale.US)
+
+        if (off == 0) {
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }
+            val startCal = cal.clone() as Calendar
+            val dow = cal.get(Calendar.DAY_OF_WEEK)
+            val daysToSun = if (dow == Calendar.SUNDAY) 0 else Calendar.SUNDAY - dow
+            cal.add(Calendar.DAY_OF_YEAR, daysToSun)
+            val header = if (f.format(startCal.time) == f.format(cal.time)) f.format(cal.time)
+            else "${f.format(startCal.time)} – ${f.format(cal.time)}"
+            return WeekRange(header, "${p.format(startCal.time)}-${p.format(cal.time)}")
+        }
+
+        val c = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, off * 7)
             val dow = get(Calendar.DAY_OF_WEEK)
             add(Calendar.DAY_OF_YEAR, if (dow == Calendar.SUNDAY) -6 else Calendar.MONDAY - dow)
         }
-        val mon = cal.clone() as Calendar
-        val sun = cal.clone() as Calendar
+        val mon = c.clone() as Calendar
+        val sun = c.clone() as Calendar
         sun.add(Calendar.DAY_OF_YEAR, 6)
-        val f = SimpleDateFormat("MM/dd/yyyy", Locale.US)
-        val p = SimpleDateFormat("yyyyMMdd", Locale.US)
         return WeekRange("${f.format(mon.time)} – ${f.format(sun.time)}", "${p.format(mon.time)}-${p.format(sun.time)}")
     }
 
     suspend fun fetch(league: String, weekOffset: Int): List<SportsEvent> = withContext(Dispatchers.IO) {
-        val range = getWeekRange(weekOffset)
+        val off = if (weekOffset < 0) 0 else weekOffset
+        val range = getWeekRange(off)
         val list = when (league.uppercase()) {
             "NFL" -> fetchEspnWeek("football/nfl", range.espnParam, "NFL")
             "NBA" -> fetchEspnWeek("basketball/nba", range.espnParam, "NBA").ifEmpty { fallbackBasketball("NBA") }
@@ -57,7 +79,10 @@ object SportsFetcher {
             "BOWLING" -> fallbackBowling()
             else -> emptyList()
         }
-        list.sortedBy { it.startMs }
+        val today = todayStart()
+        list.filter { it.startMs >= today || it.timeText.startsWith("LIVE", true) }
+            .distinctBy { it.title + it.startMs }
+            .sortedBy { it.startMs }
     }
 
     private fun fetchEspnWeek(path: String, range: String, league: String): List<SportsEvent> {
@@ -125,7 +150,7 @@ object SportsFetcher {
         val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
         val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
         titles.forEachIndexed { idx, t ->
-            cal.add(Calendar.DAY_OF_YEAR, if (idx == 0) 2 else 4)
+            cal.add(Calendar.DAY_OF_YEAR, if (idx == 0) 1 else 3)
             cal.set(Calendar.HOUR_OF_DAY, 20); cal.set(Calendar.MINUTE, 0)
             val ms = cal.timeInMillis
             val parts = t.split("vs", ignoreCase = true)
@@ -146,7 +171,7 @@ object SportsFetcher {
         val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
         val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
         titles.forEachIndexed { idx, t ->
-            cal.add(Calendar.DAY_OF_YEAR, if (idx == 0) 3 else 7)
+            cal.add(Calendar.DAY_OF_YEAR, if (idx == 0) 2 else 6)
             cal.set(Calendar.HOUR_OF_DAY, 15); cal.set(Calendar.MINUTE, 0)
             val ms = cal.timeInMillis
             out.add(SportsEvent("NASCAR", t, "NSC", "CAR", dayFmt.format(Date(ms)), timeFmt.format(Date(ms)), "RACE", ms))
@@ -204,7 +229,7 @@ object SportsFetcher {
         val dayFmt = SimpleDateFormat("EEEE MM/dd/yyyy", Locale.US)
         val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
         titles.forEachIndexed { i, t ->
-            cal.add(Calendar.DAY_OF_YEAR, if (i == 0) 5 else 10)
+            cal.add(Calendar.DAY_OF_YEAR, if (i == 0) 4 else 9)
             cal.set(Calendar.HOUR_OF_DAY, 19); cal.set(Calendar.MINUTE, 0)
             val ms = cal.timeInMillis
             out.add(SportsEvent("BOWLING", t, "PBA", "BOWL", dayFmt.format(Date(ms)), timeFmt.format(Date(ms)), "VS", ms))
@@ -270,7 +295,7 @@ object SportsFetcher {
         val out = mutableListOf<SportsEvent>()
         val cal = Calendar.getInstance()
         titles.forEachIndexed { idx, title ->
-            cal.add(Calendar.DAY_OF_YEAR, if (idx == 0) 7 else 14)
+            cal.add(Calendar.DAY_OF_YEAR, if (idx == 0) 5 else 12)
             cal.set(Calendar.HOUR_OF_DAY, 20); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0)
             val ms = cal.timeInMillis
             val parts = title.split(":", limit = 2)
