@@ -26,7 +26,6 @@ import java.util.Date
 import java.util.Locale
 
 class HomeActivity : AppCompatActivity() {
-
     private lateinit var prefs: PrefsManager
     private lateinit var root: LinearLayout
     private var player: ExoPlayer? = null
@@ -59,10 +58,7 @@ class HomeActivity : AppCompatActivity() {
         root.removeAllViews()
         firstFocus = null
 
-        // Brand header + date compact on one row
-        val headerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        }
+        val headerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         headerRow.addView(TextView(this).apply {
             text = "յׁׅυׁׅᧁׁᧁׁꫀׁׅܻꭈׁׅꪀׁׅɑׁׅ֮υׁׅtׁׅ  ꩇׁׅ݊ꫀׁׅܻժׁׅ݊ꪱׁׅɑׁׅ֮ ᝯׁꫀׁׅܻꪀׁׅtׁׅꫀׁׅܻꭈׁׅ"
             textSize = 18f; setTextColor(Color.parseColor("#22D3EE")); setTypeface(null, Typeface.BOLD)
@@ -74,7 +70,6 @@ class HomeActivity : AppCompatActivity() {
         })
         root.addView(headerRow)
 
-        // Compact EPG bar
         val epgRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
@@ -106,7 +101,6 @@ class HomeActivity : AppCompatActivity() {
         epgRow.addView(epgBtn)
         root.addView(epgRow)
 
-        // Compact Hero / Last Watched / Inline player
         val last = prefs.getLastWatched()
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -126,43 +120,35 @@ class HomeActivity : AppCompatActivity() {
                 text = "  NOW PLAYING • $playingTitle"; textSize = 12f; setTextColor(Color.parseColor("#22D3EE"))
             })
         } else {
-            val textCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-            }
-            val (nowS, nextS) = if (last != null) IptvRepository.getNowAndNext(last.epgChannelId, last.category, last.name) else "Ready" to ""
-            textCol.addView(TextView(this).apply {
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
+            col.addView(TextView(this).apply {
                 text = last?.name ?: "No channel selected yet"; textSize = 15f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD); maxLines = 1
             })
-            textCol.addView(TextView(this).apply {
-                text = if (last != null) "$nowS • $nextS" else "Live TV • ${IptvRepository.liveItems.size} channels"
-                textSize = 11f; setTextColor(Color.parseColor("#94A3B8")); maxLines = 1
+            col.addView(TextView(this).apply {
+                text = "Live TV • ${IptvRepository.liveItems.size} channels"; textSize = 11f; setTextColor(Color.parseColor("#94A3B8")); maxLines = 1
             })
-            hero.addView(textCol)
-            val btnKeepBg = GradientDrawable().apply { setColor(Color.parseColor("#22D3EE")); cornerRadius = dp(10).toFloat() }
+            hero.addView(col)
+            val btnBg = GradientDrawable().apply { setColor(Color.parseColor("#22D3EE")); cornerRadius = dp(10).toFloat() }
             hero.addView(TextView(this).apply {
                 text = "▶ Watch"; textSize = 12f; setTextColor(Color.BLACK); setTypeface(null, Typeface.BOLD)
-                background = btnKeepBg; setPadding(dp(12), dp(6), dp(12), dp(6))
-                tvFocus(this, btnKeepBg)
-                setOnClickListener { if (last != null) playInline(last) else openBrowser(ContentType.LIVE) }
+                background = btnBg; setPadding(dp(12), dp(6), dp(12), dp(6))
+                tvFocus(this, btnBg)
+                setOnClickListener { startActivity(Intent(this@HomeActivity, TvGuideActivity::class.java)) }
             })
         }
         root.addView(hero)
 
-        // Compact 4-column x 2-row tiles to fit on one screen
         root.addView(tileRow(
-            TileData("📺", "Live TV", "${IptvRepository.liveItems.size} ch", "#1D4ED8", "#3B82F6") { openBrowser(ContentType.LIVE) },
+            TileData("📺", "Live TV & Guide", "Channels + EPG", "#1D4ED8", "#3B82F6") { startActivity(Intent(this, TvGuideActivity::class.java)) },
             TileData("🎬", "Movies", "VOD", "#DC2626", "#F97316") { openBrowser(ContentType.VOD) },
-            TileData("📼", "Series", "Shows", "#7C3AED", "#A855F7") { openBrowser(ContentType.SERIES) },
-            TileData("📅", "TV Guide", "EPG", "#059669", "#10B981") { startActivity(Intent(this, TvGuideActivity::class.java)) }
+            TileData("📼", "Series", "Shows", "#7C3AED", "#A855F7") { openBrowser(ContentType.SERIES) }
         ))
         root.addView(tileRow(
             TileData("🏆", "Sports", "NFL • NBA • UFC", "#0F766E", "#14B8A6") { startActivity(Intent(this, SportsActivity::class.java)) },
-            TileData("⏺", "Record", "Saved", "#BE185D", "#EC4899") { startActivity(Intent(this, RecordingsActivity::class.java)) },
             TileData("🔍", "Search", "Find", "#D97706", "#F59E0B") { openBrowser(ContentType.LIVE) },
             TileData("⚙", "Portals", "Playlists", "#334155", "#475569") { startActivity(Intent(this, PortalManagerActivity::class.java)) }
         ))
 
-        // Compact Favourites / Recent
         val favUrls = prefs.getFavourites()
         val favs = IptvRepository.liveItems.filter { favUrls.contains(it.streamUrl) }.take(6)
         root.addView(sectionTitle("★ Favourites"))
@@ -172,14 +158,13 @@ class HomeActivity : AppCompatActivity() {
         root.addView(sectionTitle("🕒 Recently watched"))
         root.addView(cardsRow(recent, "Channels you open will appear here"))
 
-        // Bottom nav
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             background = GradientDrawable().apply { setColor(Color.parseColor("#0F172A")); cornerRadius = dp(18).toFloat() }
             setPadding(dp(12), dp(6), dp(12), dp(6))
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
         }
-        listOf("🏠 Home", "📺 Live", "🏆 Sports", "📅 Guide", "⚙ Portal").forEachIndexed { i, lbl ->
+        listOf("🏠 Home", "📺 Guide", "🏆 Sports", "🎬 Movies", "⚙ Portal").forEachIndexed { i, lbl ->
             val navBg = GradientDrawable().apply { setColor(Color.TRANSPARENT); cornerRadius = dp(12).toFloat(); setStroke(0, Color.TRANSPARENT) }
             nav.addView(TextView(this).apply {
                 text = lbl; textSize = 12f
@@ -188,16 +173,15 @@ class HomeActivity : AppCompatActivity() {
                 background = navBg; tvFocus(this, navBg)
                 setOnClickListener {
                     when (i) {
-                        1 -> openBrowser(ContentType.LIVE)
+                        1 -> startActivity(Intent(this@HomeActivity, TvGuideActivity::class.java))
                         2 -> startActivity(Intent(this@HomeActivity, SportsActivity::class.java))
-                        3 -> startActivity(Intent(this@HomeActivity, TvGuideActivity::class.java))
+                        3 -> openBrowser(ContentType.VOD)
                         4 -> startActivity(Intent(this@HomeActivity, PortalManagerActivity::class.java))
                     }
                 }
             })
         }
         root.addView(nav)
-
         root.post { firstFocus?.requestFocus() }
     }
 
@@ -224,7 +208,6 @@ class HomeActivity : AppCompatActivity() {
         startActivity(Intent(this, BrowserActivity::class.java).putExtra("CONTENT_TYPE", type.name))
     }
 
-    // 4-column row of compact tiles
     private fun tileRow(vararg tiles: TileData) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         setPadding(0, dp(6), 0, 0)
@@ -236,8 +219,7 @@ class HomeActivity : AppCompatActivity() {
                 orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
                 background = bg; setPadding(dp(10), dp(8), dp(10), dp(8))
                 layoutParams = LinearLayout.LayoutParams(0, dp(82)).apply {
-                    weight = 1f
-                    setMargins(if (idx == 0) 0 else dp(6), 0, 0, 0)
+                    weight = 1f; setMargins(if (idx == 0) 0 else dp(6), 0, 0, 0)
                 }
                 tvFocus(this, bg)
                 if (firstFocus == null) firstFocus = this
