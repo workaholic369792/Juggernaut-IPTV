@@ -11,8 +11,8 @@ android {
         applicationId = "com.juggernaut.mediacenter"
         minSdk = 21
         targetSdk = 34
-        versionCode = 317
-        versionName = "3.1.7"
+        versionCode = 319
+        versionName = "3.1.9"
     }
 
     buildFeatures {
