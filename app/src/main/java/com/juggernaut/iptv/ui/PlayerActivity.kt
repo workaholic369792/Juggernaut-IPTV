@@ -3,6 +3,9 @@ package com.juggernaut.iptv.ui
 import android.os.Bundle
 import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -18,10 +21,13 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        supportActionBar?.hide()
+        enableFullScreen()
+
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        // Hide channel name overlay completely
+        // Permanently hide channel name overlay
         binding.tvOverlayInfo.visibility = View.GONE
         binding.tvOverlayInfo.text = ""
 
@@ -32,6 +38,23 @@ class PlayerActivity : AppCompatActivity() {
         streamQueue.addAll(fallbacks)
 
         startPlayback()
+    }
+
+    private fun enableFullScreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enableFullScreen()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        enableFullScreen()
     }
 
     private fun startPlayback() {
