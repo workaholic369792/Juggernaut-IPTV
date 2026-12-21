@@ -460,43 +460,63 @@ class TvGuideActivity : AppCompatActivity() {
                 }
             } else {
                 programs.forEach { p ->
-                    val sMin = ((p.startMs - dStart) / 60_000.0).coerceIn(0.0, 1440.0)
-                    val eMin = ((p.endMs - dStart) / 60_000.0).coerceIn(sMin, 1440.0)
-                    val dur = (eMin - sMin).coerceAtLeast(15.0)
-                    val isNow = dayOff == 0 && now in p.startMs..p.endMs
+    val sMin = ((p.startMs - dStart) / 60_000.0).coerceIn(0.0, 1440.0)
+    val eMin = ((p.endMs - dStart) / 60_000.0).coerceIn(sMin, 1440.0)
+    val dur = (eMin - sMin).coerceAtLeast(15.0)
+    val isNow = dayOff == 0 && now in p.startMs..p.endMs
 
-                    val bg = GradientDrawable().apply {
-                        setColor(Color.parseColor(if (isNow) "#2B3038" else "#1C2127"))
-                        setStroke(dp(1), Color.parseColor("#0B0F14"))
+    val bg = GradientDrawable().apply {
+        setColor(Color.parseColor(if (isNow) "#2B3038" else "#1C2127"))
+        setStroke(dp(1), Color.parseColor("#0B0F14"))
+    }
+    val block = TextView(this).apply {
+        text = p.title
+        textSize = 14f
+        setTextColor(Color.parseColor("#E5E7EB"))
+        gravity = Gravity.CENTER_VERTICAL
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+        setPadding(dp(12), 0, dp(12), 0)
+        background = bg
+        isFocusable = true
+        isFocusableInTouchMode = false
+        setOnFocusChangeListener { v, focused ->
+            bg.setColor(
+                Color.parseColor(
+                    when {
+                        focused -> "#D1D5DB"
+                        isNow -> "#2B3038"
+                        else -> "#1C2127"
                     }
-                    val block = TextView(this).apply {
-                        text = p.title
-                        textSize = 14f
-                        setTextColor(Color.parseColor("#E5E7EB"))
-                        gravity = Gravity.CENTER_VERTICAL
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END
-                        setPadding(dp(12), 0, dp(12), 0)
- pply {
-            isVerticalScrollBarEnabled = false
-            isFocusable = false
-            isFocusableInTouchMode = false
-            layoutParams = LinearLayout.LayoutParams(dp(leftW), 0, 1f)
-            addView(llLeft)
+                )
+            )
+            setTextColor(Color.parseColor(if (focused) "#0B0F14" else "#E5E7EB"))
+            if (focused) {
+                highlightChannelRow(channelRowBg)
+                updateInspector(item, p)
+                v.bringToFront()
+            }
         }
-        leftCol.addView(svLeft)
-        addView(leftCol)
+        setOnClickListener { onChannelTap(item) }
+        setOnLongClickListener { record(item, p); true }
+    }
+    row.addView(
+        block,
+        FrameLayout.LayoutParams(
+            dp((dur * dpMin).toInt()).coerceAtLeast(dp(40)),
+            dp(rowH - 2)
+        ).apply {
+            leftMargin = dp((sMin * dpMin).toInt())
+            topMargin = dp(1)
+        }
+    )
+    if (firstBlock == null) {
+        firstBlock = block
+        firstItem = item
+        firstProgram = p
+    }
+}
 
-        // Right timeline + rows
-        val rightCol = FrameLayout(this@TvGuideActivity).apply {
-            layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
-        }
-        hScroll = HorizontalScrollView(this@TvGuideActivity).apply {
-            isHorizontalScrollBarEnabled = false
-            isFocusable = false
-        }
-        val totalW = dp((24 * 60 * dpMin).toInt())
-        val timeline = LinearLayout(this@TvGuideActivity).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(totalW, -1)
         }
