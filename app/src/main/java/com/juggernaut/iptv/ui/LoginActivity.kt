@@ -6,10 +6,10 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -27,6 +27,7 @@ import com.juggernaut.iptv.network.LocalCompanionServer
 import kotlinx.coroutines.launch
 
 class LoginActivity : AppCompatActivity() {
+
     private lateinit var binding: ActivityLoginBinding
     private lateinit var prefs: PrefsManager
     private var companionServer: LocalCompanionServer? = null
@@ -49,53 +50,103 @@ class LoginActivity : AppCompatActivity() {
                     if (savedGroups.isNotEmpty()) {
                         IptvRepository.applyGroupFilter(savedGroups)
                         startActivity(Intent(this, HomeActivity::class.java))
-                    } else startActivity(Intent(this, GroupPickerActivity::class.java))
-                    finish(); return
-                } else { connectWithConfig(saved); return }
+                    } else {
+                        startActivity(Intent(this, GroupPickerActivity::class.java))
+                    }
+                    finish()
+                    return
+                } else {
+                    connectWithConfig(saved)
+                    return
+                }
             }
         }
 
         binding.btnConnect.setOnClickListener {
             hideKeyboard()
             val isXtream = binding.rbXtream.isChecked
-            connectWithConfig(PortalConfig(
-                mode = if (isXtream) "XTREAM" else "M3U",
-                serverUrl = binding.etServer.text.toString().trim(),
-                username = binding.etUsername.text.toString().trim(),
-                password = binding.etPassword.text.toString().trim(),
-                m3uUrl = binding.etM3uUrl.text.toString().trim(),
-                epgUrl = binding.etEpgUrl.text.toString().trim()
-            ))
+            connectWithConfig(
+                PortalConfig(
+                    mode = if (isXtream) "XTREAM" else "M3U",
+                    serverUrl = binding.etServer.text.toString().trim(),
+                    username = binding.etUsername.text.toString().trim(),
+                    password = binding.etPassword.text.toString().trim(),
+                    m3uUrl = binding.etM3uUrl.text.toString().trim(),
+                    epgUrl = binding.etEpgUrl.text.toString().trim()
+                )
+            )
         }
     }
 
     private fun setupFields() {
-        val fields = listOf(binding.etServer, binding.etUsername, binding.etPassword, binding.etM3uUrl, binding.etEpgUrl)
-        for (et in fields) {
+        val fields = listOf(
+            binding.etServer, binding.etUsername, binding.etPassword,
+            binding.etM3uUrl, binding.etEpgUrl
+        )
+
+        // Set IME actions: NEXT for most, DONE for the last visible field
+        fields.forEachIndexed { index, et ->
+            et.imeOptions = if (index == fields.lastIndex) {
+                EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            } else {
+                EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            }
             et.isFocusable = true
             et.isFocusableInTouchMode = true
             et.isCursorVisible = true
-            et.setOnClickListener { et.requestFocus(); showKeyboard(et) }
-            et.setOnKeyListener { v, code, ev ->
-                if (ev.action == KeyEvent.ACTION_UP && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
-                    showKeyboard(v as EditText); true
-                } else false
+
+            et.setOnEditorActionListener { v, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_NEXT) {
+                    moveFocusToNext(v as EditText)
+                    true
+                } else if (actionId == EditorInfo.IME_ACTION_DONE) {
+                    hideKeyboard()
+                    binding.btnConnect.requestFocus()
+                    binding.btnConnect.performClick()
+                    true
+                } else {
+                    false
+                }
             }
-            et.setOnFocusChangeListener { v, f ->
-                (v.background as? GradientDrawable)?.setStroke(dp(if (f) 4 else 2), if (f) Color.WHITE else Color.parseColor("#334155"))
-                if (f) showKeyboard(et)
+
+            et.setOnFocusChangeListener { v, hasFocus ->
+                (v.background as? GradientDrawable)?.setStroke(
+                    dp(if (hasFocus) 4 else 2),
+                    if (hasFocus) Color.WHITE else Color.parseColor("#334155")
+                )
             }
         }
+
         binding.btnConnect.isFocusable = true
         binding.btnConnect.isFocusableInTouchMode = false
     }
 
+    private fun moveFocusToNext(current: EditText) {
+        val fields = listOf(
+            binding.etServer, binding.etUsername, binding.etPassword,
+            binding.etM3uUrl, binding.etEpgUrl
+        )
+        val idx = fields.indexOf(current)
+        if (idx >= 0) {
+            for (i in idx + 1 until fields.size) {
+                val next = fields[i]
+                if (next.visibility == View.VISIBLE) {
+                    next.requestFocus()
+                    showKeyboard(next)
+                    return
+                }
+            }
+        }
+        // If no next field, move to Connect button
+        hideKeyboard()
+        binding.btnConnect.requestFocus()
+    }
+
     private fun showKeyboard(et: EditText) {
-        et.requestFocus()
         et.postDelayed({
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(et, InputMethodManager.SHOW_FORCED)
-        }, 120)
+            imm?.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT)
+        }, 80)
     }
 
     private fun hideKeyboard() {
@@ -108,13 +159,20 @@ class LoginActivity : AppCompatActivity() {
         binding.etUsername.visibility = if (isXtream) View.VISIBLE else View.GONE
         binding.etPassword.visibility = if (isXtream) View.VISIBLE else View.GONE
         binding.etM3uUrl.visibility = if (isXtream) View.GONE else View.VISIBLE
+
+        // Update IME actions when switching modes
+        setupFields()
+
         val target = if (isXtream) binding.etServer else binding.etM3uUrl
-        target.requestFocus(); showKeyboard(target)
+        target.requestFocus()
+        showKeyboard(target)
     }
 
     private fun setupModeToggle() {
         applyMode(binding.rbXtream.isChecked)
-        binding.rgMode.setOnCheckedChangeListener { _, id -> applyMode(id == binding.rbXtream.id) }
+        binding.rgMode.setOnCheckedChangeListener { _, id ->
+            applyMode(id == binding.rbXtream.id)
+        }
     }
 
     private fun setupQrCompanion() {
@@ -123,7 +181,10 @@ class LoginActivity : AppCompatActivity() {
             binding.tvCompanionUrl.text = url
             binding.ivQrCode.setImageBitmap(LocalCompanionServer.generateQrBitmap(url))
             companionServer = LocalCompanionServer { cfg ->
-                runOnUiThread { binding.tvStatus.text = "Received from phone! Connecting..."; connectWithConfig(cfg) }
+                runOnUiThread {
+                    binding.tvStatus.text = "Received from phone! Connecting..."
+                    connectWithConfig(cfg)
+                }
             }.also { it.start() }
         }
     }
@@ -135,7 +196,8 @@ class LoginActivity : AppCompatActivity() {
             val result = IptvRepository.loadAllContent(config)
             if (result.isSuccess) {
                 prefs.saveOrUpdateSavedPortal(config, null)
-                startActivity(Intent(this@LoginActivity, GroupPickerActivity::class.java)); finish()
+                startActivity(Intent(this@LoginActivity, GroupPickerActivity::class.java))
+                finish()
             } else {
                 binding.btnConnect.isEnabled = true
                 binding.tvStatus.text = "Error: ${result.exceptionOrNull()?.message ?: "Failed"}"
@@ -143,6 +205,10 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
-    override fun onDestroy() { runCatching { companionServer?.stop() }; super.onDestroy() }
+    override fun onDestroy() {
+        runCatching { companionServer?.stop() }
+        super.onDestroy()
+    }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 }
