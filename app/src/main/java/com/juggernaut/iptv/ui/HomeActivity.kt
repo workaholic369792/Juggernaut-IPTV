@@ -59,11 +59,15 @@ class HomeActivity : AppCompatActivity() {
         root.removeAllViews()
         firstFocus = null
 
+        // Stylized brand header
         root.addView(TextView(this).apply {
-            text = "♠️𝓙ⓤᎶꚽᴇ尺𝕟Δ🆄ᵗ MᴇĐ𝐢🅐 𝙲ꍟ𝓃Γ𝔢Ⓡ ♠️"
-            textSize = 24f; setTextColor(Color.parseColor("#22D3EE")); setTypeface(null, Typeface.BOLD)
+            text = "յׁׅυׁׅᧁׁᧁׁꫀׁׅܻꭈׁׅꪀׁׅɑׁׅ֮υׁׅtׁׅ  ꩇׁׅ݊ꫀׁׅܻժׁׅ݊ꪱׁׅɑׁׅ֮ ᝯׁꫀׁׅܻꪀׁׅtׁׅꫀׁׅܻꭈׁׅ"
+            textSize = 24f
+            setTextColor(Color.parseColor("#22D3EE"))
+            setTypeface(null, Typeface.BOLD)
             setPadding(0, 0, 0, 8)
         })
+
         root.addView(TextView(this).apply {
             text = SimpleDateFormat("MM/dd/yyyy • h:mm a", Locale.US).format(Date())
             textSize = 15f; setTextColor(Color.parseColor("#94A3B8")); setPadding(0, 0, 0, 14)
