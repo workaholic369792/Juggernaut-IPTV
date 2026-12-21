@@ -2,21 +2,18 @@ package com.juggernaut.iptv.ui
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.view.Gravity
+import android.text.InputType
+import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.lifecycle.lifecycleScope
 import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
@@ -31,6 +28,13 @@ class LoginActivity : AppCompatActivity() {
     private lateinit var binding: ActivityLoginBinding
     private lateinit var prefs: PrefsManager
     private var companionServer: LocalCompanionServer? = null
+
+    private val isTvDevice: Boolean by lazy {
+        val pm = packageManager
+        pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK) ||
+            pm.hasSystemFeature("android.hardware.type.television") ||
+            !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,34 +82,67 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun setupFields() {
-        val fields = listOf(
-            binding.etServer, binding.etUsername, binding.etPassword,
-            binding.etM3uUrl, binding.etEpgUrl
-        )
+    private fun allFields(): List<EditText> = listOf(
+        binding.etServer, binding.etUsername, binding.etPassword,
+        binding.etM3uUrl, binding.etEpgUrl
+    )
 
-        // Set IME actions: NEXT for most, DONE for the last visible field
-        fields.forEachIndexed { index, et ->
-            et.imeOptions = if (index == fields.lastIndex) {
-                EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            } else {
-                EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            }
+    private fun visibleFields(): List<EditText> = allFields().filter { it.visibility == View.VISIBLE }
+
+    private fun setupFields() {
+        for (et in allFields()) {
+            // Force single-line so phone keyboard shows Next/Done, not Enter/newline
+            et.inputType = et.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE.inv()
+            et.maxLines = 1
+            et.setHorizontallyScrolling(true)
+
             et.isFocusable = true
             et.isFocusableInTouchMode = true
+            et.isClickable = true
             et.isCursorVisible = true
 
-            et.setOnEditorActionListener { v, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_NEXT) {
-                    moveFocusToNext(v as EditText)
-                    true
-                } else if (actionId == EditorInfo.IME_ACTION_DONE) {
-                    hideKeyboard()
-                    binding.btnConnect.requestFocus()
-                    binding.btnConnect.performClick()
-                    true
-                } else {
-                    false
+            // Tapping or clicking on TV opens keyboard
+            et.setOnClickListener {
+                et.requestFocus()
+                showKeyboard(et)
+            }
+
+            // TV remote OK/Enter opens keyboard when keyboard is hidden.
+            // When keyboard is already open, don't consume so the IME can handle Enter.
+            et.setOnKeyListener { v, keyCode, event ->
+                if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    keyCode == KeyEvent.KEYCODE_ENTER ||
+                    keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+                ) {
+                    if (event.action == KeyEvent.ACTION_UP) {
+                        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                        if (imm?.isActive(et) != true) {
+                            showKeyboard(et)
+                            true
+                        } else false
+                    } else false
+                } else false
+            }
+
+            et.setOnEditorActionListener { v, actionId, event ->
+                val cur = v as? EditText ?: return@setOnEditorActionListener false
+                when {
+                    actionId == EditorInfo.IME_ACTION_NEXT -> {
+                        moveFocusToNext(cur)
+                        true
+                    }
+                    actionId == EditorInfo.IME_ACTION_DONE ||
+                        actionId == EditorInfo.IME_ACTION_GO -> {
+                        connectNow()
+                        true
+                    }
+                    event != null && event.keyCode == KeyEvent.KEYCODE_ENTER &&
+                        event.action == KeyEvent.ACTION_DOWN -> {
+                        val vis = visibleFields()
+                        if (cur == vis.lastOrNull()) connectNow() else moveFocusToNext(cur)
+                        true
+                    }
+                    else -> false
                 }
             }
 
@@ -119,30 +156,42 @@ class LoginActivity : AppCompatActivity() {
 
         binding.btnConnect.isFocusable = true
         binding.btnConnect.isFocusableInTouchMode = false
+
+        updateImeOptions()
+    }
+
+    private fun updateImeOptions() {
+        val vis = visibleFields()
+        vis.forEachIndexed { i, et ->
+            et.imeOptions = if (i == vis.lastIndex) {
+                EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            } else {
+                EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            }
+        }
     }
 
     private fun moveFocusToNext(current: EditText) {
-        val fields = listOf(
-            binding.etServer, binding.etUsername, binding.etPassword,
-            binding.etM3uUrl, binding.etEpgUrl
-        )
-        val idx = fields.indexOf(current)
-        if (idx >= 0) {
-            for (i in idx + 1 until fields.size) {
-                val next = fields[i]
-                if (next.visibility == View.VISIBLE) {
-                    next.requestFocus()
-                    showKeyboard(next)
-                    return
-                }
-            }
+        val vis = visibleFields()
+        val idx = vis.indexOf(current)
+        if (idx >= 0 && idx + 1 < vis.size) {
+            val next = vis[idx + 1]
+            next.requestFocus()
+            next.post { showKeyboard(next) }
+        } else {
+            hideKeyboard()
+            binding.btnConnect.requestFocus()
         }
-        // If no next field, move to Connect button
+    }
+
+    private fun connectNow() {
         hideKeyboard()
         binding.btnConnect.requestFocus()
+        if (binding.btnConnect.isEnabled) binding.btnConnect.performClick()
     }
 
     private fun showKeyboard(et: EditText) {
+        et.requestFocus()
         et.postDelayed({
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.showSoftInput(et, InputMethodManager.SHOW_IMPLICIT)
@@ -160,12 +209,11 @@ class LoginActivity : AppCompatActivity() {
         binding.etPassword.visibility = if (isXtream) View.VISIBLE else View.GONE
         binding.etM3uUrl.visibility = if (isXtream) View.GONE else View.VISIBLE
 
-        // Update IME actions when switching modes
-        setupFields()
+        updateImeOptions()
 
         val target = if (isXtream) binding.etServer else binding.etM3uUrl
         target.requestFocus()
-        showKeyboard(target)
+        if (isTvDevice) showKeyboard(target)
     }
 
     private fun setupModeToggle() {
