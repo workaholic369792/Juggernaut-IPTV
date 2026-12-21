@@ -10,6 +10,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.juggernaut.iptv.data.PrefsManager
+import java.util.Locale
 
 object TvGuidePanels {
 
@@ -24,6 +25,15 @@ object TvGuidePanels {
         MenuItem("⭐", "My list", "MYLIST"),
         MenuItem("⚙", "Settings", "SETTINGS")
     )
+
+    private fun portalLabel(p: PrefsManager.SavedPortal): String {
+        val cleaned = p.name.trim()
+        if (cleaned.isNotEmpty() && !cleaned.endsWith("•")) return cleaned
+        return when (p.mode.uppercase(Locale.US)) {
+            "XTREAM" -> p.serverUrl.removePrefix("http://").removePrefix("https://").substringBefore("/").ifBlank { "Xtream" }
+            else -> p.m3uUrl.removePrefix("http://").removePrefix("https://").substringBefore("/").ifBlank { "M3U Playlist" }
+        }
+    }
 
     fun buildMenuRail(
         act: AppCompatActivity,
@@ -141,9 +151,9 @@ object TvGuidePanels {
         portals.forEach { p ->
             val isActive = p.id == activePortalId
             box.addView(TextView(act).apply {
-                text = p.name + if (isActive) "  ⌃" else "  ⌄"
+                text = portalLabel(p) + if (isActive) "  ⌃" else "  ⌄"
                 textSize = 16f
-                setTextColor(Color.WHITE)
+                setTextColor(if (isActive) Color.parseColor("#22D3EE") else Color.WHITE)
                 setTypeface(null, Typeface.BOLD)
                 maxLines = 1
                 setPadding((8 * d).toInt(), (10 * d).toInt(), (8 * d).toInt(), (10 * d).toInt())
@@ -191,7 +201,6 @@ object TvGuidePanels {
                     box.addView(row)
                 }
 
-                // Edit groups entry
                 val editBg = GradientDrawable().apply {
                     setColor(Color.parseColor("#13202B"))
                     setStroke((1 * d).toInt(), Color.parseColor("#22D3EE"))
@@ -213,7 +222,7 @@ object TvGuidePanels {
                     isFocusableInTouchMode = false
                     setOnFocusChangeListener { v, f ->
                         onFocusIn()
-                        editBg.setStroke((if (f) 2 else 1 * d).toInt(), if (f) Color.WHITE else Color.parseColor("#22D3EE"))
+                        editBg.setStroke(((if (f) 2 else 1) * d).toInt(), if (f) Color.WHITE else Color.parseColor("#22D3EE"))
                         v.animate().scaleX(if (f) 1.03f else 1f).scaleY(if (f) 1.03f else 1f).setDuration(70).start()
                     }
                     setOnClickListener { onEditGroups() }
