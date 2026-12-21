@@ -4,7 +4,6 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -49,7 +48,6 @@ object TvGuidePanels {
             )
         }
 
-        // App branding header (no third-party names)
         rail.addView(TextView(act).apply {
             text = if (collapsed) "TV" else "Juggernaut"
             textSize = if (collapsed) 16f else 22f
@@ -84,7 +82,6 @@ object TvGuidePanels {
                 isFocusable = true
                 isFocusableInTouchMode = false
             }
-
             row.addView(TextView(act).apply {
                 text = item.icon
                 textSize = 16f
@@ -95,7 +92,6 @@ object TvGuidePanels {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 )
             })
-
             if (!collapsed) {
                 row.addView(TextView(act).apply {
                     text = item.label
@@ -104,7 +100,6 @@ object TvGuidePanels {
                     setPadding((8 * d).toInt(), 0, 0, 0)
                 })
             }
-
             row.setOnFocusChangeListener { v, f ->
                 onFocusIn()
                 bg.setColor(Color.parseColor(when {
@@ -128,7 +123,8 @@ object TvGuidePanels {
         selectedGroup: String,
         onPortalClick: (PrefsManager.SavedPortal) -> Unit,
         onGroupClick: (String) -> Unit,
-        onFocusIn: () -> Unit
+        onFocusIn: () -> Unit,
+        onEditGroups: () -> Unit
     ): ScrollView {
         val d = act.resources.displayMetrics.density
         val scroll = ScrollView(act).apply {
@@ -188,14 +184,40 @@ object TvGuidePanels {
                             active -> "#E5E7EB"
                             else -> "#00000000"
                         }))
-                        (v as TextView).setTextColor(
-                            Color.parseColor(if (f || active) "#0B0F14" else "#E2E8F0")
-                        )
+                        (v as TextView).setTextColor(Color.parseColor(if (f || active) "#0B0F14" else "#E2E8F0"))
                         v.animate().scaleX(if (f) 1.02f else 1f).scaleY(if (f) 1.02f else 1f).setDuration(70).start()
                     }
                     row.setOnClickListener { onGroupClick(g) }
                     box.addView(row)
                 }
+
+                // Edit groups entry
+                val editBg = GradientDrawable().apply {
+                    setColor(Color.parseColor("#13202B"))
+                    setStroke((1 * d).toInt(), Color.parseColor("#22D3EE"))
+                    cornerRadius = (8 * d).toFloat()
+                }
+                box.addView(TextView(act).apply {
+                    text = "✎ Edit groups…"
+                    textSize = 14f
+                    setTextColor(Color.parseColor("#22D3EE"))
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = editBg
+                    setPadding((16 * d).toInt(), (11 * d).toInt(), (10 * d).toInt(), (11 * d).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = (8 * d).toInt() }
+                    isFocusable = true
+                    isFocusableInTouchMode = false
+                    setOnFocusChangeListener { v, f ->
+                        onFocusIn()
+                        editBg.setStroke((if (f) 2 else 1 * d).toInt(), if (f) Color.WHITE else Color.parseColor("#22D3EE"))
+                        v.animate().scaleX(if (f) 1.03f else 1f).scaleY(if (f) 1.03f else 1f).setDuration(70).start()
+                    }
+                    setOnClickListener { onEditGroups() }
+                })
             }
         }
         return scroll
