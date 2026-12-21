@@ -44,24 +44,31 @@ object SportsFetcher {
         return c.timeInMillis
     }
 
-    fun getWeekRange(weekOffset: Int): WeekRange {
+        fun getWeekRange(weekOffset: Int): WeekRange {
         val off = if (weekOffset < 0) 0 else weekOffset
         val f = SimpleDateFormat("MM/dd/yyyy", Locale.US)
         val p = SimpleDateFormat("yyyyMMdd", Locale.US)
-        if (off == 0) {
-            val cal = Calendar.getInstance()
-            cal.set(Calendar.HOUR_OF_DAY, 0)
-            cal.set(Calendar.MINUTE, 0)
-            cal.set(Calendar.SECOND, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-            val start = cal.clone() as Calendar
-            val dow = cal.get(Calendar.DAY_OF_WEEK)
-            val add = if (dow == Calendar.SUNDAY) 0 else Calendar.SUNDAY - dow
-            cal.add(Calendar.DAY_OF_YEAR, add)
-            val h = f.format(start.time) + " - " + f.format(cal.time)
-            val param = p.format(start.time) + "-" + p.format(cal.time)
-            return WeekRange(h, param)
+
+        val start = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (off > 0) {
+                add(Calendar.WEEK_OF_YEAR, off)
+                val dow = get(Calendar.DAY_OF_WEEK)
+                val diffToMon = if (dow == Calendar.SUNDAY) -6 else Calendar.MONDAY - dow
+                add(Calendar.DAY_OF_YEAR, diffToMon)
+            }
         }
+        val end = (start.clone() as Calendar).apply {
+            add(Calendar.DAY_OF_YEAR, 6)
+        }
+        val h = f.format(start.time) + " - " + f.format(end.time)
+        val param = p.format(start.time) + "-" + p.format(end.time)
+        return WeekRange(h, param)
+    }
+
         val c = Calendar.getInstance()
         c.add(Calendar.DAY_OF_YEAR, off * 7)
         val dow = c.get(Calendar.DAY_OF_WEEK)
