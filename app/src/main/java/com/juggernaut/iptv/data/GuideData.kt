@@ -62,8 +62,12 @@ object GuideData {
                     ?: epgMap.entries.firstOrNull { it.key.equals(id, true) }?.value
                 if (!list.isNullOrEmpty()) {
                     val overlap = list
-                        .filter { it.endTimeMs > dayStartMs && it.startTimeMs < dayEndMs }
-                        .map { IptvRepository.GuideProgram(item.id, it.title.ifBlank { "Program" }, it.startTimeMs, it.endTimeMs) }
+                        .filter {
+                            it.endTimeMs > dayStartMs &&
+                            it.startTimeMs < dayEndMs &&
+                            it.title.isNotBlank()
+                        }
+                        .map { IptvRepository.GuideProgram(item.id, it.title.trim(), it.startTimeMs, it.endTimeMs) }
                         .sortedBy { it.startMs }
                     if (overlap.isNotEmpty()) return overlap
                 }
@@ -74,18 +78,27 @@ object GuideData {
 
     private fun buildHardcoded(item: MediaItemModel, start: Long, end: Long): List<IptvRepository.GuideProgram> {
         val titles = showPool(item.category, item.name)
-        val durations = if (titles.any { it.contains("Movie", true) || it.contains("Film", true) })
-            intArrayOf(120, 135, 110, 150) else intArrayOf(60, 90, 60, 120)
+        val durations = when {
+            titles.any { it.contains("Movie", true) || it.contains("Film", true) } -> intArrayOf(120, 135, 110, 150)
+            titles.any { it.contains("News", true) || it.contains("Weather", true) } -> intArrayOf(30, 60, 45, 60)
+            else -> intArrayOf(60, 90, 60, 30, 120)
+        }
         val seed = kotlin.math.abs(item.name.hashCode())
         val out = mutableListOf<IptvRepository.GuideProgram>()
-        var cursor = start + ((seed % 30) + 5) * 60_000L
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = start
+            set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }
+        // Align starts on 30-min boundary
+        var cursor = cal.timeInMillis + ((seed % 2) * 30 * 60_000L)
         if (cursor > start) out.add(IptvRepository.GuideProgram(item.id, titles[0], start, cursor))
         var i = 1
         while (cursor < end) {
             val dur = durations[(seed + i) % durations.size]
             val nextEnd = minOf(cursor + dur * 60_000L, end)
             out.add(IptvRepository.GuideProgram(item.id, titles[(seed + i) % titles.size], cursor, nextEnd))
-            cursor = nextEnd; i++
+            cursor = nextEnd
+            i++
         }
         return out
     }
@@ -93,34 +106,32 @@ object GuideData {
     private fun showPool(cat: String, name: String): List<String> {
         val k = "$cat $name".lowercase()
         return when {
-            k.contains("hbo comedy") -> listOf("Curb Your Enthusiasm", "Barry", "Silicon Valley", "Veep", "The Righteous Gemstones", "Somebody Somewhere")
-            k.contains("hbo drama") || k.contains("hbo east") || k.contains("hbo west") || k.contains("hbo 2") ->
-                listOf("House of the Dragon", "The Last of Us", "Succession", "True Detective", "Euphoria", "The Sopranos")
-            k.contains("hbo") -> listOf("HBO Movie Premiere", "House of the Dragon", "The Last of Us", "Succession", "Dune", "True Detective")
-            k.contains("cinemax") -> listOf("Warrior", "Banshee", "Strike Back", "Cinemax Action Movie", "Late Night Feature", "The Knick")
-            k.contains("showtime") -> listOf("Yellowjackets", "Dexter", "Billions", "Homeland", "The Chi", "Showtime Feature Film")
-            k.contains("starz") -> listOf("Outlander", "Power Book II: Ghost", "BMF", "P-Valley", "The Serpent Queen", "Starz Premiere")
-            k.contains("epix") || k.contains("mgm+") -> listOf("From", "Godfather of Harlem", "Billy the Kid", "MGM+ Feature Film", "Condor")
-            k.contains("hallmark") -> listOf("Hallmark Movie Premiere", "When Calls the Heart", "The Way Home", "Christmas Movie", "Romantic Feature")
-            k.contains("tmc") || k.contains("the movie channel") -> listOf("TMC Feature Film", "Classic Movie", "Prime Time Cinema", "Indie Spotlight")
-            k.contains("paramount") -> listOf("Yellowstone", "1923", "Lawmen: Bass Reeves", "Paramount Movie", "Mayor of Kingstown")
-            k.contains("amc+") || k.contains("amc plus") -> listOf("The Walking Dead", "Better Call Saul", "Interview with the Vampire", "Dark Winds")
+            k.contains("adult swim") -> listOf("Family Guy", "American Dad", "Rick and Morty", "Robot Chicken", "Aqua Teen Hunger Force")
+            k.contains("akc") -> listOf("AKC National Championship", "Breed Spotlight", "Dog Show Classics", "AKC Meet the Breeds")
+            k.contains("all reality") -> listOf("Reality Marathon", "Reality Stars", "Catch Up", "Best of Reality", "Reality Special")
+            k.contains("xmas") || k.contains("christmas") || k.contains("holiday") ->
+                listOf("NORAD Tracks Santa", "Christmas Movie Marathon", "Holiday Classics", "Festive Music Special")
             k.contains("a&e") -> listOf("Live PD", "The First 48", "Intervention", "Court Cam", "Neighborhood Wars")
-            k.contains("abc") || k.contains("20/20") -> listOf("20/20", "Good Morning America", "World News Tonight", "PrimeTime", "Shark Tank")
+            k.contains("20/20") || k.contains("abc") -> listOf("20/20", "Good Morning America", "World News Tonight", "PrimeTime")
+            k.contains("accn") || k.contains("sec network") -> listOf("SEC Now", "College Football Live", "SEC Rewind", "Finebaum")
             k.contains("accu") -> listOf("AccuWeather Ahead", "Storm Watch Live", "National Forecast", "Severe Weather Update")
+            k.contains("amc+") || k.contains("amc plus") -> listOf("The Walking Dead", "Better Call Saul", "Dark Winds")
             k.contains("amc") -> listOf("Uncle Buck", "The Wizard of Oz", "The Walking Dead", "Better Call Saul")
-            k.contains("ahc") || k.contains("heroes") -> listOf("I (Almost Got Away)", "American Heroes", "Combat Rescue", "Special Ops Mission")
+            k.contains("ahc") || k.contains("american heroes") -> listOf("I (Almost Got Away)", "American Heroes", "Combat Rescue")
             k.contains("animal") -> listOf("Treehouse Masters", "The Zoo", "Pit Bulls & Parolees", "Wild Planet")
-            k.contains("adult swim") -> listOf("Rick and Morty", "Family Guy", "American Dad", "Robot Chicken")
-            k.contains("sport") || k.contains("espn") || k.contains("ufc") || k.contains("ppv") ->
-                listOf("Live Sports Center", "Game Day Live", "Championship Replay", "Prime Time Matchup")
+            k.contains("hbo") -> listOf("House of the Dragon", "The Last of Us", "Succession", "True Detective")
+            k.contains("cinemax") -> listOf("Warrior", "Banshee", "Strike Back", "Cinemax Action Movie")
+            k.contains("showtime") -> listOf("Yellowjackets", "Dexter", "Billions", "Homeland")
+            k.contains("starz") -> listOf("Outlander", "Power Book II: Ghost", "BMF", "P-Valley")
+            k.contains("espn") || k.contains("sport") || k.contains("nfl") || k.contains("nba") ->
+                listOf("SportsCenter", "NFL Live", "NBA Today", "Get Up", "First Take")
             k.contains("news") || k.contains("cnn") || k.contains("msnbc") || k.contains("fox news") ->
                 listOf("World News Now", "Breaking Headlines", "Top Stories Live", "Evening News Desk")
-            k.contains("kids") || k.contains("disney") || k.contains("nick") ->
+            k.contains("disney") || k.contains("nick") || k.contains("kids") || k.contains("cartoon") ->
                 listOf("Kids Cartoon Block", "Animated Adventures", "Family Fun Show", "Story Time")
-            k.contains("movie") || k.contains("premium") || k.contains("cinema") || k.contains("24/7") ->
+            k.contains("movie") || k.contains("cinema") || k.contains("premium") || k.contains("ppv") ->
                 listOf("Feature Film", "Prime Time Movie", "Action Thriller", "Classic Cinema")
-            else -> listOf("Live Broadcast", "Prime Time Show", "Daily Highlights", "Evening Special")
+            else -> listOf("Special Presentation", "Feature Presentation", "Local Programming", "Evening Show", "Late Night")
         }
     }
 }
