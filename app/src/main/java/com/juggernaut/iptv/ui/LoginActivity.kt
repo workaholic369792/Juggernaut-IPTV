@@ -47,8 +47,11 @@ class LoginActivity : AppCompatActivity() {
         setupModeToggle()
         setupQrCompanion()
 
+        val isEditPortal = intent.getBooleanExtra("EDIT_PORTAL", false)
+        val isNewPortal = intent.getBooleanExtra("NEW_PORTAL", false)
+
         prefs.getPortal()?.let { saved ->
-            if (!intent.getBooleanExtra("EDIT_PORTAL", false)) {
+            if (!isEditPortal && !isNewPortal) {
                 if (IptvRepository.rawLive.isNotEmpty()) {
                     val savedGroups = prefs.getSelectedGroups(ContentType.LIVE.name)
                     if (savedGroups.isNotEmpty()) {
@@ -243,7 +246,12 @@ class LoginActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = IptvRepository.loadAllContent(config)
             if (result.isSuccess) {
-                prefs.saveOrUpdateSavedPortal(config, null)
+                val portalId = if (intent.getBooleanExtra("EDIT_PORTAL", false)) {
+                    intent.getStringExtra("PORTAL_ID")
+                } else {
+                    null
+                }
+                prefs.saveOrUpdateSavedPortal(config, portalId)
                 startActivity(Intent(this@LoginActivity, GroupPickerActivity::class.java))
                 finish()
             } else {
