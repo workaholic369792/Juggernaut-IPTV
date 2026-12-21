@@ -381,11 +381,67 @@ class TvGuideActivity : AppCompatActivity() {
         adapter.setPlaying(item.streamUrl)
     }
 
-    private fun openFull(item: MediaItemModel) {
+        private fun openFull(item: MediaItemModel) {
         launchedFullPlayer = true
         player?.pause()
         startActivity(Intent(this, PlayerActivity::class.java).apply {
             putExtra("STREAM_URL", item.streamUrl)
             putExtra("TITLE", item.name)
             putStringArrayListExtra("FALLBACKS", ArrayList(item.fallbackUrls))
-    
+        })
+    }
+
+    private fun showDetails(item: MediaItemModel) {
+        val (dStart, dEnd) = IptvRepository.getDayBounds(0)
+        val now = System.currentTimeMillis()
+        val progs = IptvRepository.getProgramsForChannel(item, dStart, dEnd)
+            .filter { it.endMs > now }
+            .take(12)
+        val fmt = SimpleDateFormat("h:mm a", Locale.US)
+        val sb = StringBuilder()
+        if (progs.isEmpty()) {
+            sb.append("No guide data available.")
+        } else {
+            for (p in progs) {
+                sb.append(fmt.format(Date(p.startMs)))
+                    .append(" - ")
+                    .append(fmt.format(Date(p.endMs)))
+                    .append("  ")
+                    .append(p.title)
+                    .append("\n")
+            }
+        }
+        AlertDialog.Builder(this)
+            .setTitle(item.name + "  [" + item.category + "]")
+            .setMessage(sb.toString().trim())
+            .setPositiveButton("Play Full Screen") { _, _ -> openFull(item) }
+            .setNeutralButton("Preview") { _, _ -> playInline(item) }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (launchedFullPlayer) {
+            launchedFullPlayer = false
+            player?.pause()
+            inlineItem = null
+            previewBox.visibility = View.GONE
+            adapter.setPlaying(null)
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        player?.pause()
+    }
+
+    override fun onDestroy() {
+        player?.release()
+        player = null
+        super.onDestroy()
+    }
+
+    private fun dp(v: Int): Int =
+        (v * resources.displayMetrics.density).toInt()
+}
