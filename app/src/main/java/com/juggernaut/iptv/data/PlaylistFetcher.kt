@@ -25,24 +25,11 @@ internal object PlaylistFetcher {
     private const val MAX_EPG_PROGRAMS = 150000
     private const val MAX_PER_CHANNEL = 400
 
-    private val premiumKeywords = listOf(
-        "hbo", "cinemax", "showtime", "starz", "epix", "tmc", "the movie channel",
-        "movie channel", "premium", "ppv", "24/7", "cinema", "sundance", "mgm+",
-        "paramount", "peacock", "amc+", "ifc", "tcm", "turner classic", "syfy",
-        "usa network", "fx movie", "freeform", "hallmark movies"
-    )
-
     private val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .followRedirects(true)
-        .build()
+        .connectTimeout(30, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true).followRedirects(true).build()
 
-    private fun req(url: String) = Request.Builder()
-        .url(url)
-        .header("User-Agent", "IPTVSmarters/1.0")
-        .build()
+    private fun req(url: String) = Request.Builder().url(url).header("User-Agent", "IPTVSmarters/1.0").build()
 
     fun normalizeUrl(raw: String): String {
         val t = raw.trim()
@@ -50,15 +37,10 @@ internal object PlaylistFetcher {
         return if (t.contains("://")) t else "http://$t"
     }
 
-    // Ignores M3U playlist URLs pasted into EPG field and resolves real xmltv.php
     fun resolveEpgUrl(config: PortalConfig, detected: String): String {
         val explicit = normalizeUrl(config.epgUrl)
-        val looksLikeM3u = explicit.contains("get.php", true) ||
-                explicit.contains("type=m3u", true) ||
-                explicit.contains("output=ts", true) ||
-                explicit.endsWith(".m3u", true) ||
-                explicit.endsWith(".m3u8", true)
-        if (explicit.isNotBlank() && !looksLikeM3u) return explicit
+        val looksM3u = explicit.contains("get.php", true) || explicit.contains("type=m3u", true) || explicit.endsWith(".m3u", true)
+        if (explicit.isNotBlank() && !looksM3u) return explicit
         if (detected.isNotBlank()) return detected
         if (config.mode == "XTREAM") {
             val s = normalizeUrl(config.serverUrl)
@@ -86,10 +68,8 @@ internal object PlaylistFetcher {
             val list = ArrayList<MediaItemModel>(count)
             for (i in 0 until count) {
                 val o = arr.getJSONObject(i)
-                val name = o.optString("name", "Unknown")
-                val cat = o.optString("category_name", "General")
                 val u = "${config.serverUrl}/live/${config.username}/${config.password}/${o.optString("stream_id")}.ts"
-                list.add(MediaItemModel(i.toString(), name, cat, u, o.optString("stream_icon", ""), ContentType.LIVE, o.optString("epg_channel_id", "")))
+                list.add(MediaItemModel(i.toString(), o.optString("name", "Unknown"), o.optString("category_name", "General"), u, o.optString("stream_icon", ""), ContentType.LIVE, o.optString("epg_channel_id", "")))
             }
             return list
         }
@@ -108,36 +88,31 @@ internal object PlaylistFetcher {
                 val reader = resp.body?.charStream() ?: return emptyList()
                 val list = ArrayList<MediaItemModel>()
                 JsonReader(reader).use { jr ->
-                    jr.beginArray()
-                    var i = 0
+                    jr.beginArray(); var i = 0
                     while (jr.hasNext() && i < MAX_VOD) {
                         jr.beginObject()
-                        var name = "Unknown"; var cat = "Movies"; var logo = ""
-                        var streamId = ""; var ext = "mp4"
+                        var name = "Unknown"; var cat = "Movies"; var logo = ""; var sid = ""; var ext = "mp4"
                         while (jr.hasNext()) {
                             when (jr.nextName()) {
                                 "name" -> name = readStr(jr)
                                 "category_name" -> cat = readStr(jr)
                                 "stream_icon" -> logo = readStr(jr)
-                                "stream_id" -> streamId = readStr(jr)
+                                "stream_id" -> sid = readStr(jr)
                                 "container_extension" -> ext = readStr(jr).ifBlank { "mp4" }
                                 else -> jr.skipValue()
                             }
                         }
                         jr.endObject()
-                        if (streamId.isNotBlank()) {
-                            val u = "${config.serverUrl}/movie/${config.username}/${config.password}/$streamId.$ext"
-                            list.add(MediaItemModel(i.toString(), name, cat, u, logo, ContentType.VOD, ""))
-                            i++
+                        if (sid.isNotBlank()) {
+                            val u = "${config.serverUrl}/movie/${config.username}/${config.password}/$sid.$ext"
+                            list.add(MediaItemModel(i.toString(), name, cat, u, logo, ContentType.VOD, "")); i++
                         }
                     }
                     jr.endArray()
                 }
                 list
             }
-        } catch (_: Throwable) {
-            emptyList()
-        }
+        } catch (_: Throwable) { emptyList() }
     }
 
     fun fetchM3uStream(url: String): List<MediaItemModel> {
@@ -157,19 +132,20 @@ internal object PlaylistFetcher {
                     } else if (t.startsWith("#EXTINF:")) {
                         name = t.substringAfterLast(",").trim().ifBlank { "Channel" }
                         group = attr(t, "group-title").ifBlank { "General" }
-                        logo = attr(t, "tvg-logo")
-                        epgId = attr(t, "tvg-id")
+                        logo = attr(t, "tvg-logo"); epgId = attr(t, "tvg-id")
                     } else if (t.startsWith("http", true)) {
-                        val l = t.lowercase()
-                        val g = group.lowercase()
-                        val n = name.lowercase()
-                        val combined = "$g $n"
-                        val isPremiumLive = premiumKeywords.any { combined.contains(it) }
+                        val l = t.lowercase(); val g = group.lowercase()
+                        val isLiveUrl = l.contains("/live/") || l.endsWith(".ts") || l.contains(".m3u8")
+                        val isVodUrl = l.contains("/movie/") || l.endsWith(".mp4") || l.endsWith(".mkv") || l.endsWith(".avi")
+                        val isSeriesUrl = l.contains("/series/")
+                        val isVodGroup = g.contains("vod") || g.contains("movie") || g.contains("cinema")
+                        val isLiveGroup = g.contains("live") || g.contains("24/7") || g.contains("channel") || g.contains("ppv")
                         val type = when {
-                            l.contains("/series/") -> ContentType.SERIES
-                            isPremiumLive -> ContentType.LIVE
-                            l.contains("/live/") || l.endsWith(".ts") || l.contains(".m3u8") -> ContentType.LIVE
-                            l.contains("/movie/") || l.endsWith(".mp4") || l.endsWith(".mkv") || l.endsWith(".avi") -> ContentType.VOD
+                            isSeriesUrl -> ContentType.SERIES
+                            isLiveGroup -> ContentType.LIVE
+                            isVodGroup -> ContentType.VOD
+                            isLiveUrl -> ContentType.LIVE
+                            isVodUrl -> ContentType.VOD
                             else -> ContentType.LIVE
                         }
                         if (type == ContentType.LIVE) { if (lc >= MAX_LIVE) continue; lc++ }
@@ -187,8 +163,7 @@ internal object PlaylistFetcher {
         val k = "$key=\""
         val s = line.indexOf(k, 0, true)
         if (s == -1) return ""
-        val vs = s + k.length
-        val e = line.indexOf("\"", vs)
+        val vs = s + k.length; val e = line.indexOf("\"", vs)
         return if (e == -1) "" else line.substring(vs, e)
     }
 
@@ -196,101 +171,43 @@ internal object PlaylistFetcher {
         return try {
             client.newCall(req(url)).execute().use { resp ->
                 if (!resp.isSuccessful) return null to "EPG error: HTTP ${resp.code}"
-                val stream = resp.body?.byteStream() ?: return null to "EPG empty stream"
-                val reader = BufferedReader(InputStreamReader(stream, Charsets.UTF_8))
-                val peek = reader.readLine() ?: return null to "EPG empty"
-                if (peek.trimStart().startsWith("#EXTM3U", ignoreCase = true)) {
-                    return null to "EPG URL returns M3U playlist — built-in guide active"
-                }
+                val stream = resp.body?.byteStream() ?: return null to "EPG empty"
                 val parser = XmlPullParserFactory.newInstance().newPullParser()
-                parser.setInput(SanitizingReader(SequenceReader(peek, reader)))
+                parser.setInput(SanitizingReader(InputStreamReader(stream, Charsets.UTF_8)))
                 val map = HashMap<String, IptvRepository.EpgList>()
-                val aliases = HashMap<String, MutableList<String>>()
                 val f1 = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
                 val f2 = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
-                val f3 = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
                 val now = System.currentTimeMillis()
-                val minTime = now - 36 * 3600_000L
-                val maxTime = now + 60 * 3600_000L
-                var ev = parser.eventType
-                var curChId = ""; var curProgCh = ""; var st = 0L; var en = 0L
-                var title = ""; var inChannel = false; var total = 0
+                var ev = parser.eventType; var ch = ""; var st = 0L; var en = 0L; var title = ""; var total = 0
                 while (ev != XmlPullParser.END_DOCUMENT) {
                     if (ev == XmlPullParser.START_TAG) {
                         when (parser.name) {
-                            "channel" -> {
-                                curChId = parser.getAttributeValue(null, "id")?.lowercase() ?: ""
-                                inChannel = true
-                            }
-                            "display-name" -> if (inChannel && curChId.isNotBlank()) {
-                                val dn = runCatching { parser.nextText() }.getOrDefault("")
-                                val norm = normKey(dn)
-                                if (norm.isNotBlank()) aliases.getOrPut(curChId) { mutableListOf() }.add(norm)
-                            }
                             "programme" -> {
-                                curProgCh = parser.getAttributeValue(null, "channel")?.lowercase() ?: ""
-                                st = parseTime(parser.getAttributeValue(null, "start") ?: "", f1, f2, f3)
-                                en = parseTime(parser.getAttributeValue(null, "stop") ?: "", f1, f2, f3)
+                                ch = parser.getAttributeValue(null, "channel")?.lowercase() ?: ""
+                                st = parseTime(parser.getAttributeValue(null, "start") ?: "", f1, f2)
+                                en = parseTime(parser.getAttributeValue(null, "stop") ?: "", f1, f2)
                                 title = ""
                             }
                             "title" -> title = runCatching { parser.nextText() }.getOrDefault("")
                         }
-                    } else if (ev == XmlPullParser.END_TAG) {
-                        if (parser.name == "channel") {
-                            inChannel = false
-                        } else if (parser.name == "programme") {
-                            if (curProgCh.isNotBlank() && title.isNotBlank() && total < MAX_EPG_PROGRAMS) {
-                                val inWindow = (st == 0L || en == 0L) || (en > minTime && st < maxTime)
-                                if (inWindow) {
-                                    val list = map.getOrPut(curProgCh) { IptvRepository.EpgList() }
-                                    if (list.size < MAX_PER_CHANNEL) {
-                                        list.add(EpgProgram(curProgCh, title.trim(), "", st, en))
-                                        total++
-                                    }
-                                }
+                    } else if (ev == XmlPullParser.END_TAG && parser.name == "programme") {
+                        if (ch.isNotBlank() && title.isNotBlank() && total < MAX_EPG_PROGRAMS) {
+                            if (en > now - 12 * 3600_000L && st < now + 48 * 3600_000L) {
+                                map.getOrPut(ch) { IptvRepository.EpgList() }.add(EpgProgram(ch, title.trim(), "", st, en)); total++
                             }
-                            curProgCh = ""; title = ""
                         }
+                        ch = ""; title = ""
                     }
                     ev = parser.next()
                 }
                 if (map.isEmpty()) return null to "EPG 0 programs"
-                for ((id, list) in aliases) {
-                    val progList = map[id] ?: continue
-                    for (al in list) {
-                        if (!map.containsKey(al)) map[al] = progList
-                    }
-                }
                 map to "EPG updated: $total programs"
             }
-        } catch (t: Throwable) {
-            null to "EPG error: ${t.message ?: "failed"}"
-        }
+        } catch (t: Throwable) { null to "EPG error: ${t.message ?: "failed"}" }
     }
-
-    private fun normKey(s: String): String = s.lowercase()
-        .replace(Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264)\\b"), "")
-        .replace(Regex("[^a-z0-9]"), "")
 
     private fun parseTime(raw: String, vararg f: SimpleDateFormat): Long {
         for (fmt in f) { val t = runCatching { fmt.parse(raw)?.time }.getOrNull(); if (t != null) return t }
         return 0L
-    }
-
-    private class SequenceReader(private val firstLine: String, private val reader: BufferedReader) : java.io.Reader() {
-        private var pos = 0
-        private var firstConsumed = false
-        override fun read(cbuf: CharArray, off: Int, len: Int): Int {
-            if (!firstConsumed) {
-                val s = firstLine + "\n"
-                val toCopy = minOf(len, s.length - pos)
-                s.toCharArray(pos, pos + toCopy).copyInto(cbuf, off)
-                pos += toCopy
-                if (pos >= s.length) firstConsumed = true
-                return toCopy
-            }
-            return reader.read(cbuf, off, len)
-        }
-        override fun close() { reader.close() }
     }
 }
