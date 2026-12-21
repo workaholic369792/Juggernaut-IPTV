@@ -49,12 +49,15 @@ object TvGuidePanels {
             )
         }
 
+        // App branding header (no third-party names)
         rail.addView(TextView(act).apply {
-            text = if (collapsed) "tv" else "tivimate"
-            textSize = if (collapsed) 18f else 24f
-            setTextColor(Color.parseColor("#2196F3"))
+            text = if (collapsed) "TV" else "Juggernaut"
+            textSize = if (collapsed) 16f else 22f
+            setTextColor(Color.parseColor("#22D3EE"))
             setTypeface(null, Typeface.BOLD)
             gravity = if (collapsed) Gravity.CENTER else Gravity.START
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, 0, 0, (18 * d).toInt())
         })
 
