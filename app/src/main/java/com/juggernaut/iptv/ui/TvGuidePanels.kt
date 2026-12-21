@@ -14,9 +14,6 @@ import com.juggernaut.iptv.data.PrefsManager
 
 object TvGuidePanels {
 
-    fun dp(ctx: android.content.Context, v: Int): Int =
-        (v * ctx.resources.displayMetrics.density).toInt()
-
     data class MenuItem(val icon: String, val label: String, val key: String)
 
     val menuItems = listOf(
@@ -52,7 +49,6 @@ object TvGuidePanels {
             )
         }
 
-        // Brand header
         rail.addView(TextView(act).apply {
             text = if (collapsed) "tv" else "tivimate"
             textSize = if (collapsed) 18f else 24f
@@ -108,15 +104,11 @@ object TvGuidePanels {
 
             row.setOnFocusChangeListener { v, f ->
                 onFocusIn()
-                bg.setColor(
-                    Color.parseColor(
-                        when {
-                            f -> "#D1D5DB"
-                            active -> "#E5E7EB"
-                            else -> "#00000000"
-                        }
-                    )
-                )
+                bg.setColor(Color.parseColor(when {
+                    f -> "#D1D5DB"
+                    active -> "#E5E7EB"
+                    else -> "#00000000"
+                }))
                 v.animate().scaleX(if (f) 1.03f else 1f).scaleY(if (f) 1.03f else 1f).setDuration(70).start()
             }
             row.setOnClickListener { onSelect(item.key) }
@@ -147,7 +139,6 @@ object TvGuidePanels {
         }
         scroll.addView(box)
 
-        // Playlist headers
         portals.forEach { p ->
             val isActive = p.id == activePortalId
             box.addView(TextView(act).apply {
@@ -189,8 +180,14 @@ object TvGuidePanels {
                     }
                     row.setOnFocusChangeListener { v, f ->
                         onFocusIn()
-                        bg.setColor(Color.parseColor(when { f -> "#D1D5DB"; active -> "#E5E7EB"; else -> "#00000000" }))
-                        v.setTextColor(Color.parseColor(if (f || active) "#0B0F14" else "#E2E8F0"))
+                        bg.setColor(Color.parseColor(when {
+                            f -> "#D1D5DB"
+                            active -> "#E5E7EB"
+                            else -> "#00000000"
+                        }))
+                        (v as TextView).setTextColor(
+                            Color.parseColor(if (f || active) "#0B0F14" else "#E2E8F0")
+                        )
                         v.animate().scaleX(if (f) 1.02f else 1f).scaleY(if (f) 1.02f else 1f).setDuration(70).start()
                     }
                     row.setOnClickListener { onGroupClick(g) }
