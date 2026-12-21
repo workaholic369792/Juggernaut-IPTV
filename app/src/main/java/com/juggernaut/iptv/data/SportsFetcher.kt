@@ -69,18 +69,6 @@ object SportsFetcher {
         return WeekRange(h, param)
     }
 
-        val c = Calendar.getInstance()
-        c.add(Calendar.DAY_OF_YEAR, off * 7)
-        val dow = c.get(Calendar.DAY_OF_WEEK)
-        c.add(Calendar.DAY_OF_YEAR, if (dow == Calendar.SUNDAY) -6 else Calendar.MONDAY - dow)
-        val mon = c.clone() as Calendar
-        val sun = c.clone() as Calendar
-        sun.add(Calendar.DAY_OF_YEAR, 6)
-        val h = f.format(mon.time) + " - " + f.format(sun.time)
-        val param = p.format(mon.time) + "-" + p.format(sun.time)
-        return WeekRange(h, param)
-    }
-
     suspend fun fetch(league: String, weekOffset: Int): List<SportsEvent> = withContext(Dispatchers.IO) {
         val off = if (weekOffset < 0) 0 else weekOffset
         val range = getWeekRange(off)
