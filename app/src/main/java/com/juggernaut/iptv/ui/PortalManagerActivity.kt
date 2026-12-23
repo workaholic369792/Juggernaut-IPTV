@@ -1,7 +1,6 @@
 package com.juggernaut.iptv.ui
 
 import android.app.AlertDialog
-import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -10,14 +9,15 @@ import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
 import com.juggernaut.iptv.model.ContentType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class PortalManagerActivity : AppCompatActivity() {
 
@@ -144,6 +144,7 @@ class PortalManagerActivity : AppCompatActivity() {
 
             val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             btnRow.addView(makeBtn(if (isActive) "▶ RELOAD" else "▶ PLAY") { loadPortal(p) })
+            btnRow.addView(makeBtn("↻ REFRESH EPG") { refreshEpg(p) })
             btnRow.addView(makeBtn("✎ EDIT") {
                 startActivity(Intent(this@PortalManagerActivity, LoginActivity::class.java).apply {
                     putExtra("EDIT_PORTAL", true)
@@ -189,6 +190,22 @@ class PortalManagerActivity : AppCompatActivity() {
                 finish()
             } else {
                 tvStatus.text = "Error: ${res.exceptionOrNull()?.message ?: "Failed to load"}"
+            }
+        }
+    }
+
+    private fun refreshEpg(p: PrefsManager.SavedPortal) {
+        tvStatus.text = "Refreshing EPG for ${p.name}..."
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                IptvRepository.loadAllContent(p.toConfig())
+            }
+            if (res.isSuccess) {
+                getSharedPreferences("juggernaut_prefs", MODE_PRIVATE)
+                    .edit().putLong("LAST_EPG_REFRESH_MS", System.currentTimeMillis()).apply()
+                tvStatus.text = "EPG refreshed ✓"
+            } else {
+                tvStatus.text = "EPG refresh failed: ${res.exceptionOrNull()?.message ?: "error"}"
             }
         }
     }
