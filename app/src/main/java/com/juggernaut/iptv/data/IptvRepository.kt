@@ -12,6 +12,10 @@ object IptvRepository {
     data class GuideProgram(val channelId: String, val title: String, val startMs: Long, val endMs: Long)
     data class ChannelMatch(val item: MediaItemModel, val score: Int, val reason: String)
 
+    // Backup EPG source (EPGTalk US combined guide)
+    private const val EPGTALK_US_URL =
+        "https://raw.githubusercontent.com/acidjesuz/EPGTalk/master/US_guide.xml.gz"
+
     var rawLive: List<MediaItemModel> = emptyList()
     var rawVod: List<MediaItemModel> = emptyList()
     var rawSeries: List<MediaItemModel> = emptyList()
@@ -20,6 +24,7 @@ object IptvRepository {
     var seriesItems: List<MediaItemModel> = emptyList()
 
     var epgMap: Map<String, EpgList> = emptyMap()
+    var backupEpgMap: Map<String, EpgList> = emptyMap()
     var detectedEpgUrl: String = ""
     var epgStatusText: String = "Built-in guide active"
 
@@ -31,6 +36,7 @@ object IptvRepository {
         vodItems = emptyList()
         seriesItems = emptyList()
         epgMap = emptyMap()
+        backupEpgMap = emptyMap()
         detectedEpgUrl = ""
         epgStatusText = "Built-in guide active"
     }
@@ -63,6 +69,23 @@ object IptvRepository {
                 rawSeries = parsed.filter { it.type == ContentType.SERIES }
                 if (rawLive.isEmpty()) rawLive = parsed
             }
+
+            // Try the playlist's own EPG first
+            val epgUrl = PlaylistFetcher.resolveEpgUrl(config, detectedEpgUrl)
+            if (epgUrl.isNotBlank()) {
+                val (res, msg) = runCatching { PlaylistFetcher.loadEpg(epgUrl) }
+                    .getOrElse { null to "EPG error: ${it.message ?: "failed"}" }
+                if (res != null) {
+                    epgMap = res
+                    epgStatusText = msg
+                }
+            }
+
+            // Load backup EPG if playlist EPG is empty or coverage is thin
+            if (epgMap.isEmpty()) {
+                loadBackupEpg()
+            }
+
             applyGroupFilter(emptySet())
             Result.success(true)
         } catch (t: Throwable) {
@@ -70,7 +93,18 @@ object IptvRepository {
         }
     }
 
-    fun hasEpg(): Boolean = epgMap.isNotEmpty()
+    private suspend fun loadBackupEpg() {
+        val (res, msg) = runCatching { PlaylistFetcher.loadEpg(EPGTALK_US_URL) }
+            .getOrElse { null to "Backup EPG failed: ${it.message}" }
+        if (res != null) {
+            backupEpgMap = res
+            epgStatusText = "Backup EPG active"
+        } else {
+            epgStatusText = msg
+        }
+    }
+
+    fun hasEpg(): Boolean = epgMap.isNotEmpty() || backupEpgMap.isNotEmpty()
 
     suspend fun reloadEpgOnly(config: PortalConfig): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val epgUrl = PlaylistFetcher.resolveEpgUrl(config, detectedEpgUrl)
@@ -83,6 +117,7 @@ object IptvRepository {
             .getOrElse { null to "EPG error: ${it.message ?: "failed"}" }
         if (res != null) {
             epgMap = res
+            if (backupEpgMap.isEmpty()) loadBackupEpg()
             epgStatusText = msg
             true to epgStatusText
         } else {
@@ -172,7 +207,7 @@ object IptvRepository {
                 score += 150
                 reason = "Event match"
             }
-            if (epgMap.isNotEmpty()) {
+            if (hasEpg()) {
                 val (nowTitle, _) = getNowAndNext(ch.id, ch.category, ch.name)
                 val nowNorm = normalizeSportsText(nowTitle)
                 if (titleKeys.any { nowNorm.contains(it) }) {
@@ -209,8 +244,18 @@ object IptvRepository {
     }
 
     fun getDayBounds(dayOffset: Int): Pair<Long, Long> = GuideData.getDayBounds(dayOffset)
-    fun getProgramsForChannel(item: MediaItemModel, start: Long, end: Long): List<GuideProgram> =
-        GuideData.getPrograms(item, start, end, epgMap)
-    fun getNowAndNext(channelId: String, category: String = "", channelName: String = ""): Pair<String, String> =
-        GuideData.getNowAndNext(channelId, category, channelName, epgMap)
+
+    fun getProgramsForChannel(item: MediaItemModel, start: Long, end: Long): List<GuideProgram> {
+        val main = GuideData.getPrograms(item, start, end, epgMap)
+        if (main.isNotEmpty()) return main
+        return GuideData.getPrograms(item, start, end, backupEpgMap)
+    }
+
+    fun getNowAndNext(channelId: String, category: String = "", channelName: String = ""): Pair<String, String> {
+        val primary = GuideData.getNowAndNext(channelId, category, channelName, epgMap)
+        if (primary.first.isNotBlank() && primary.first != "No information") return primary
+        val backup = GuideData.getNowAndNext(channelId, category, channelName, backupEpgMap)
+        if (backup.first.isNotBlank()) return backup
+        return primary
+    }
 }
