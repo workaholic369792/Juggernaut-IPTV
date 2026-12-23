@@ -94,7 +94,6 @@ class LoginActivity : AppCompatActivity() {
 
     private fun setupFields() {
         for (et in allFields()) {
-            // Force single-line so phone keyboard shows Next/Done, not Enter/newline
             et.inputType = et.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE.inv()
             et.maxLines = 1
             et.setHorizontallyScrolling(true)
@@ -104,14 +103,11 @@ class LoginActivity : AppCompatActivity() {
             et.isClickable = true
             et.isCursorVisible = true
 
-            // Tapping or clicking on TV opens keyboard
             et.setOnClickListener {
                 et.requestFocus()
                 showKeyboard(et)
             }
 
-            // TV remote OK/Enter opens keyboard when keyboard is hidden.
-            // When keyboard is already open, don't consume so the IME can handle Enter.
             et.setOnKeyListener { v, keyCode, event ->
                 if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
                     keyCode == KeyEvent.KEYCODE_ENTER ||
@@ -246,6 +242,10 @@ class LoginActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = IptvRepository.loadAllContent(config)
             if (result.isSuccess) {
+                // Force EPG refresh on next HomeActivity open
+                getSharedPreferences("juggernaut_prefs", MODE_PRIVATE)
+                    .edit().putLong("LAST_EPG_REFRESH_MS", 0L).apply()
+
                 val portalId = if (intent.getBooleanExtra("EDIT_PORTAL", false)) {
                     intent.getStringExtra("PORTAL_ID")
                 } else {
