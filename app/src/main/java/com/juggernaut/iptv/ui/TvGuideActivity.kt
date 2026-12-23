@@ -52,7 +52,6 @@ class TvGuideActivity : AppCompatActivity() {
     private var launchedFullPlayer = false
     private val expandedPortalIds = mutableSetOf<String>()
 
-    // Rolling timeline: always starts 4h before "now"
     private var timelineStartMs: Long = 0L
     private val timelineHours = 24
 
@@ -172,12 +171,6 @@ class TvGuideActivity : AppCompatActivity() {
         }
     }
 
-    private fun groupNames(): List<String> {
-        val out = mutableListOf("Favorites", "All channels")
-        channels.map { it.category.ifBlank { "General" } }.distinct().sorted().forEach { out.add(it) }
-        return out
-    }
-
     private fun buildGroupsForPortal(portal: PrefsManager.SavedPortal): List<String> {
         val isActive = portal.id == prefs.getActivePortalId()
         val selected = prefs.getSelectedGroups(ContentType.LIVE.name)
@@ -274,6 +267,8 @@ class TvGuideActivity : AppCompatActivity() {
                 IptvRepository.loadAllContent(p.toConfig())
             }
             if (res.isSuccess) {
+                val saved = prefs.getSelectedGroups(ContentType.LIVE.name)
+                if (saved.isNotEmpty()) IptvRepository.applyGroupFilter(saved)
                 channels = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
                 selectedGroup = "All channels"
                 limit = 60
@@ -397,10 +392,9 @@ class TvGuideActivity : AppCompatActivity() {
             maybeMore(y, svRight)
         }
     }
-         private fun rebuild(focusFirst: Boolean) {
+        private fun rebuild(focusFirst: Boolean) {
         llLeft.removeAllViews(); llRight.removeAllViews()
         filteredCount = channels.size
-        timelineStartMs = System.currentTimeMillis() - 4 * 3600_000L
         val dStart = timelineStartMs
         val dEnd = dStart + timelineHours * 3600_000L
         val now = System.currentTimeMillis()
@@ -408,6 +402,11 @@ class TvGuideActivity : AppCompatActivity() {
         val futureCutoff = now + (timelineHours - 4) * 3600_000L
         val totalW = dp((timelineHours * 60 * dpMin).toInt())
         var firstBlock: View? = null
+
+        val placeholders = setOf(
+            "Feature Presentation", "Special Presentation",
+            "Local Programming", "No information"
+        )
 
         channels.take(limit).forEachIndexed { idx, item ->
             val leftRow = LinearLayout(this).apply {
@@ -451,14 +450,19 @@ class TvGuideActivity : AppCompatActivity() {
                 .sortedBy { it.startMs }
                 .filter { it.endMs > pastCutoff && it.startMs < futureCutoff }
 
-            if (progs.isEmpty()) {
+            val realProgs = progs.filterNot { p ->
+                placeholders.any { p.title.equals(it, ignoreCase = true) }
+            }
+            val displayProgs = if (realProgs.isNotEmpty()) realProgs else progs
+
+            if (displayProgs.isEmpty()) {
                 row.addView(TextView(this).apply {
                     text = "No information"; textSize = 14f; setTextColor(Color.parseColor("#6B7280"))
                     gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), 0)
                     setBackgroundColor(Color.parseColor("#14181F"))
                 }, FrameLayout.LayoutParams(totalW, dp(rowH - 2)).apply { topMargin = dp(1) })
             } else {
-                progs.forEach { p ->
+                displayProgs.forEach { p ->
                     val sMin = ((p.startMs - dStart) / 60_000.0).coerceIn(0.0, (timelineHours * 60).toDouble())
                     val eMin = ((p.endMs - dStart) / 60_000.0).coerceIn(sMin, (timelineHours * 60).toDouble())
                     val isNow = now in p.startMs..p.endMs
@@ -610,6 +614,10 @@ class TvGuideActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        val now = System.currentTimeMillis()
+        if (now - timelineStartMs > 8 * 3600_000L) {
+            timelineStartMs = now - 4 * 3600_000L
+        }
         val saved = prefs.getSelectedGroups(ContentType.LIVE.name)
         if (saved.isNotEmpty()) IptvRepository.applyGroupFilter(saved)
         val updated = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
