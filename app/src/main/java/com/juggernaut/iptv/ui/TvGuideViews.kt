@@ -6,10 +6,14 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.view.View
 import java.text.SimpleDateFormat
-import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
-class TimeRulerView(context: Context, private val dpPerMin: Float) : View(context) {
+class TimeRulerView(
+    context: Context,
+    private val dpPerMin: Float,
+    private val startMs: Long
+) : View(context) {
     private val paintText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#94A3B8")
         textSize = 10f * resources.displayMetrics.scaledDensity
@@ -25,15 +29,14 @@ class TimeRulerView(context: Context, private val dpPerMin: Float) : View(contex
         val h = height.toFloat()
         val d = resources.displayMetrics.density
         canvas.drawLine(0f, h - 1f, width.toFloat(), h - 1f, paintTick)
+
+        // 48 slots of 30 minutes = 24 hours
         for (slot in 0 until 48) {
             val mins = slot * 30
             val x = mins * dpPerMin * d
             canvas.drawLine(x, h - 10f * d, x, h, paintTick)
-            val cal = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, mins / 60)
-                set(Calendar.MINUTE, mins % 60)
-            }
-            canvas.drawText(fmt.format(cal.time), x + 4f * d, h - 12f * d, paintText)
+            val labelMs = startMs + mins * 60_000L
+            canvas.drawText(fmt.format(Date(labelMs)), x + 4f * d, h - 12f * d, paintText)
         }
     }
 }
