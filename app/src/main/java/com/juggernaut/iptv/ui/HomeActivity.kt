@@ -7,256 +7,269 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
-import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
 import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
 import com.juggernaut.iptv.model.ContentType
-import com.juggernaut.iptv.model.MediaItemModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.util.*
 
 class HomeActivity : AppCompatActivity() {
+
     private lateinit var prefs: PrefsManager
-    private lateinit var root: LinearLayout
-    private var player: ExoPlayer? = null
-    private var playerView: PlayerView? = null
-    private var playingTitle = ""
-    private var firstFocus: View? = null
+    private lateinit var tvDate: TextView
+    private lateinit var tvEpgStatus: TextView
+    private lateinit var llFavourites: LinearLayout
+    private lateinit var btnRefreshEpg: TextView
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         prefs = PrefsManager(this)
-        root = LinearLayout(this).apply {
+
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#090B10"))
-            setPadding(dp(16), dp(10), dp(16), dp(8))
+            setBackgroundColor(Color.parseColor("#07090D"))
+            setPadding(dp(32), dp(20), dp(32), dp(16))
         }
-        val sv = ScrollView(this).apply {
-            isFocusable = false; isFocusableInTouchMode = false
-            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-            addView(root)
+
+        // Header Row: Logo + Date (logo made bigger)
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) }
         }
-        setContentView(sv)
-        build()
-    }
 
-    override fun onResume() { super.onResume(); if (::root.isInitialized) build() }
-    override fun onStop() { super.onStop(); player?.pause() }
-    override fun onDestroy() { player?.release(); player = null; super.onDestroy() }
-
-    private fun build() {
-        root.removeAllViews()
-        firstFocus = null
-
-        val headerRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        headerRow.addView(TextView(this).apply {
-            text = "յׁׅυׁׅᧁׁᧁׁꫀׁׅܻꭈׁׅꪀׁׅɑׁׅ֮υׁׅtׁׅ  ꩇׁׅ݊ꫀׁׅܻժׁׅ݊ꪱׁׅɑׁׅ֮ ᝯׁꫀׁׅܻꪀׁׅtׁׅꫀׁׅܻꭈׁׅ"
-            textSize = 18f; setTextColor(Color.parseColor("#22D3EE")); setTypeface(null, Typeface.BOLD)
+        val logo = TextView(this).apply {
+            text = "Juggernaut Media Center"
+            textSize = 28f
+            setTextColor(Color.parseColor("#22D3EE"))
+            setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD))
+            letterSpacing = 0.05f
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
-        })
-        headerRow.addView(TextView(this).apply {
-            text = SimpleDateFormat("MM/dd/yyyy • h:mm a", Locale.US).format(Date())
-            textSize = 12f; setTextColor(Color.parseColor("#94A3B8"))
-        })
-        root.addView(headerRow)
+        }
+        tvDate = TextView(this).apply {
+            textSize = 15f
+            setTextColor(Color.parseColor("#94A3B8"))
+        }
+        header.addView(logo)
+        header.addView(tvDate)
+        root.addView(header)
 
+        // Slim EPG Status Bar (moved up cleanly)
         val epgRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#0B3B4A")); setStroke(dp(1), Color.parseColor("#22D3EE")); cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#0B1620"))
+                setStroke(dp(1), Color.parseColor("#1E3A4C"))
+                cornerRadius = dp(12).toFloat()
             }
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) }
         }
-        val epgTv = TextView(this).apply {
-            text = "EPG: ${IptvRepository.epgStatusText}"; textSize = 11f; setTextColor(Color.WHITE)
+
+        tvEpgStatus = TextView(this).apply {
+            text = "EPG: Built-in guide active"
+            textSize = 14f
+            setTextColor(Color.parseColor("#CBD5E1"))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
-        epgRow.addView(epgTv)
-        val epgBtnBg = GradientDrawable().apply { setColor(Color.parseColor("#22D3EE")); cornerRadius = dp(8).toFloat() }
-        val epgBtn = TextView(this).apply {
-            text = "🔄 Refresh EPG"; textSize = 11f; setTextColor(Color.BLACK); setTypeface(null, Typeface.BOLD)
-            background = epgBtnBg; setPadding(dp(10), dp(4), dp(10), dp(4))
-            tvFocus(this, epgBtnBg)
-            setOnClickListener {
-                val p = prefs.getPortal() ?: return@setOnClickListener
-                epgTv.text = "EPG: Refreshing..."
-                lifecycleScope.launch {
-                    val (ok, msg) = withContext(Dispatchers.IO) { IptvRepository.reloadEpgOnly(p) }
-                    epgTv.text = "EPG: $msg"
-                    if (ok) build()
-                }
+
+        btnRefreshEpg = TextView(this).apply {
+            text = "↻ Refresh EPG"
+            textSize = 13f
+            setTextColor(Color.BLACK)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#22D3EE"))
+                cornerRadius = dp(10).toFloat()
             }
+            isFocusable = true
+            setOnClickListener { refreshEpg() }
         }
-        epgRow.addView(epgBtn)
+
+        epgRow.addView(tvEpgStatus)
+        epgRow.addView(btnRefreshEpg)
         root.addView(epgRow)
 
-        val last = prefs.getLastWatched()
-        val hero = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        // 6 Main Cards Grid (moved up into where Watch was)
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) }
+        }
+
+        // Row 1
+        val row1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
+        }
+        row1.addView(makeCard("📺", "Live TV & Guide", "Channels + EPG", "#2563EB", "#3B82F6") {
+            startActivity(Intent(this@HomeActivity, TvGuideActivity::class.java))
+        })
+        row1.addView(makeCard("🎬", "Movies", "VOD", "#DC2626", "#EF4444") {
+            startActivity(Intent(this@HomeActivity, BrowserActivity::class.java).putExtra("CONTENT_TYPE", ContentType.VOD.name))
+        })
+        row1.addView(makeCard("📼", "Series", "Shows", "#7C3AED", "#8B5CF6") {
+            startActivity(Intent(this@HomeActivity, BrowserActivity::class.java).putExtra("CONTENT_TYPE", ContentType.SERIES.name))
+        })
+        grid.addView(row1)
+
+        // Row 2
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(makeCard("🏆", "Sports", "NFL • NBA • UFC", "#0D9488", "#14B8A6") {
+            startActivity(Intent(this@HomeActivity, SportsActivity::class.java))
+        })
+        row2.addView(makeCard("🔍", "Search", "Find", "#D97706", "#F59E0B") {
+            startActivity(Intent(this@HomeActivity, TvGuideActivity::class.java).putExtra("OPEN_SEARCH", true))
+        })
+        row2.addView(makeCard("⚙", "Portals", "Playlists", "#475569", "#64748B") {
+            startActivity(Intent(this@HomeActivity, PortalManagerActivity::class.java))
+        })
+        grid.addView(row2)
+
+        root.addView(grid)
+
+        // Favourites Section (moved up cleanly)
+        root.addView(TextView(this).apply {
+            text = "★ Favourites"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(4), 0, dp(8))
+        })
+
+        llFavourites = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+        }
+        val favScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+            isVerticalScrollBarEnabled = false
+        }
+        favScroll.addView(llFavourites)
+        root.addView(favScroll)
+
+        setContentView(root)
+        updateClock()
+        refreshFavourites()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateClock()
+        refreshFavourites()
+    }
+
+    private fun makeCard(
+        icon: String,
+        title: String,
+        subtitle: String,
+        colorStart: String,
+        colorEnd: String,
+        onClick: () -> Unit
+    ): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(0, dp(96), 1f).apply {
+                rightMargin = dp(12)
+            }
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
-                Color.parseColor("#0F172A"), Color.parseColor("#1E1B4B")
-            )).apply { cornerRadius = dp(14).toFloat(); setStroke(dp(1), Color.parseColor("#334155")) }
-            setPadding(dp(14), dp(8), dp(14), dp(8))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) }
-        }
-        if (player != null) {
-            playerView = PlayerView(this).apply {
-                player = this@HomeActivity.player
-                layoutParams = LinearLayout.LayoutParams(dp(160), dp(90))
+                Color.parseColor(colorStart),
+                Color.parseColor(colorEnd)
+            )).apply {
+                cornerRadius = dp(16).toFloat()
             }
-            hero.addView(playerView)
-            hero.addView(TextView(this).apply {
-                text = "  NOW PLAYING • $playingTitle"; textSize = 12f; setTextColor(Color.parseColor("#22D3EE"))
-            })
-        } else {
-            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }
-            col.addView(TextView(this).apply {
-                text = last?.name ?: "No channel selected yet"; textSize = 15f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD); maxLines = 1
-            })
-            col.addView(TextView(this).apply {
-                text = "Live TV • ${IptvRepository.liveItems.size} channels"; textSize = 11f; setTextColor(Color.parseColor("#94A3B8")); maxLines = 1
-            })
-            hero.addView(col)
-            val btnBg = GradientDrawable().apply { setColor(Color.parseColor("#22D3EE")); cornerRadius = dp(10).toFloat() }
-            hero.addView(TextView(this).apply {
-                text = "▶ Watch"; textSize = 12f; setTextColor(Color.BLACK); setTypeface(null, Typeface.BOLD)
-                background = btnBg; setPadding(dp(12), dp(6), dp(12), dp(6))
-                tvFocus(this, btnBg)
-                setOnClickListener { startActivity(Intent(this@HomeActivity, TvGuideActivity::class.java)) }
-            })
+            isFocusable = true
+            isClickable = true
+            setOnClickListener { onClick() }
         }
-        root.addView(hero)
 
-        root.addView(tileRow(
-            TileData("📺", "Live TV & Guide", "Channels + EPG", "#1D4ED8", "#3B82F6") { startActivity(Intent(this, TvGuideActivity::class.java)) },
-            TileData("🎬", "Movies", "VOD", "#DC2626", "#F97316") { openBrowser(ContentType.VOD) },
-            TileData("📼", "Series", "Shows", "#7C3AED", "#A855F7") { openBrowser(ContentType.SERIES) }
-        ))
-        root.addView(tileRow(
-            TileData("🏆", "Sports", "NFL • NBA • UFC", "#0F766E", "#14B8A6") { startActivity(Intent(this, SportsActivity::class.java)) },
-            TileData("🔍", "Search", "Find", "#D97706", "#F59E0B") { openBrowser(ContentType.LIVE) },
-            TileData("⚙", "Portals", "Playlists", "#334155", "#475569") { startActivity(Intent(this, PortalManagerActivity::class.java)) }
-        ))
+        card.addView(TextView(this).apply {
+            text = icon
+            textSize = 22f
+            setPadding(0, 0, 0, dp(4))
+        })
+        card.addView(TextView(this).apply {
+            text = title
+            textSize = 16f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+        })
+        card.addView(TextView(this).apply {
+            text = subtitle
+            textSize = 12f
+            setTextColor(Color.parseColor("#E2E8F0"))
+        })
 
-        val favUrls = prefs.getFavourites()
-        val favs = IptvRepository.liveItems.filter { favUrls.contains(it.streamUrl) }.take(6)
-        root.addView(sectionTitle("★ Favourites"))
-        root.addView(cardsRow(favs, "Tap a channel and favourite to see it here"))
-
-        val recent = prefs.getRecentItems().take(6)
-        root.addView(sectionTitle("🕒 Recently watched"))
-        root.addView(cardsRow(recent, "Channels you open will appear here"))
-
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-            background = GradientDrawable().apply { setColor(Color.parseColor("#0F172A")); cornerRadius = dp(18).toFloat() }
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
+        card.setOnFocusChangeListener { _, f ->
+            card.animate().scaleX(if (f) 1.04f else 1f).scaleY(if (f) 1.04f else 1f).setDuration(100).start()
         }
-        listOf("🏠 Home", "📺 Guide", "🏆 Sports", "🎬 Movies", "⚙ Portal").forEachIndexed { i, lbl ->
-            val navBg = GradientDrawable().apply { setColor(Color.TRANSPARENT); cornerRadius = dp(12).toFloat(); setStroke(0, Color.TRANSPARENT) }
-            nav.addView(TextView(this).apply {
-                text = lbl; textSize = 12f
-                setTextColor(if (i == 0) Color.parseColor("#22D3EE") else Color.parseColor("#94A3B8"))
-                setPadding(dp(12), dp(6), dp(12), dp(6))
-                background = navBg; tvFocus(this, navBg)
+
+        return card
+    }
+
+    private fun updateClock() {
+        val fmt = SimpleDateFormat("MM/dd/yyyy • h:mm a", Locale.US)
+        tvDate.text = fmt.format(Date())
+    }
+
+    private fun refreshEpg() {
+        val active = prefs.getSavedPortals().firstOrNull { it.id == prefs.getActivePortalId() }
+        if (active == null) {
+            tvEpgStatus.text = "EPG: No active playlist"
+            return
+        }
+        tvEpgStatus.text = "EPG: Refreshing..."
+        lifecycleScope.launch {
+            val res = IptvRepository.loadAllContent(active.toConfig())
+            if (res.isSuccess) {
+                tvEpgStatus.text = "EPG: Built-in guide active"
+            } else {
+                tvEpgStatus.text = "EPG: Error refreshing"
+            }
+        }
+    }
+
+    private fun refreshFavourites() {
+        llFavourites.removeAllViews()
+        val favs = prefs.getFavourites()
+        val allLive = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+        val favItems = allLive.filter { favs.contains(it.streamUrl) }
+
+        if (favItems.isEmpty()) {
+            llFavourites.addView(TextView(this).apply {
+                text = "Tap a channel and favourite to see it here"
+                textSize = 14f
+                setTextColor(Color.parseColor("#64748B"))
+                setPadding(0, dp(8), 0, 0)
+            })
+            return
+        }
+
+        favItems.forEach { item ->
+            val row = TextView(this).apply {
+                text = "★  ${item.name}"
+                textSize = 15f
+                setTextColor(Color.WHITE)
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                isFocusable = true
                 setOnClickListener {
-                    when (i) {
-                        1 -> startActivity(Intent(this@HomeActivity, TvGuideActivity::class.java))
-                        2 -> startActivity(Intent(this@HomeActivity, SportsActivity::class.java))
-                        3 -> openBrowser(ContentType.VOD)
-                        4 -> startActivity(Intent(this@HomeActivity, PortalManagerActivity::class.java))
-                    }
+                    startActivity(Intent(this@HomeActivity, PlayerActivity::class.java).apply {
+                        putExtra("STREAM_URL", item.streamUrl)
+                        putExtra("TITLE", item.name)
+                    })
                 }
-            })
-        }
-        root.addView(nav)
-        root.post { firstFocus?.requestFocus() }
-    }
-
-    private fun tvFocus(v: View, bg: GradientDrawable) {
-        v.isFocusable = true; v.isFocusableInTouchMode = false
-        v.setOnFocusChangeListener { view, hasFocus ->
-            bg.setStroke(dp(if (hasFocus) 4 else 1), if (hasFocus) Color.WHITE else Color.parseColor("#334155"))
-            view.animate().scaleX(if (hasFocus) 1.04f else 1f).scaleY(if (hasFocus) 1.04f else 1f).setDuration(90).start()
-            view.alpha = if (hasFocus) 1f else 0.88f
-        }
-    }
-
-    private fun sectionTitle(t: String) = TextView(this).apply {
-        text = t; textSize = 14f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD); setPadding(0, dp(10), 0, dp(4))
-    }
-
-    private fun playInline(item: MediaItemModel) {
-        if (player == null) player = ExoPlayer.Builder(this).build()
-        player?.apply { setMediaItem(MediaItem.fromUri(item.streamUrl)); prepare(); playWhenReady = true }
-        playingTitle = item.name; prefs.addRecentItem(item); build()
-    }
-
-    private fun openBrowser(type: ContentType) {
-        startActivity(Intent(this, BrowserActivity::class.java).putExtra("CONTENT_TYPE", type.name))
-    }
-
-    private fun tileRow(vararg tiles: TileData) = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        setPadding(0, dp(6), 0, 0)
-        tiles.forEachIndexed { idx, t ->
-            val bg = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
-                Color.parseColor(t.c1), Color.parseColor(t.c2)
-            )).apply { cornerRadius = dp(14).toFloat(); setStroke(dp(1), Color.parseColor("#334155")) }
-            val card = LinearLayout(this@HomeActivity).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
-                background = bg; setPadding(dp(10), dp(8), dp(10), dp(8))
-                layoutParams = LinearLayout.LayoutParams(0, dp(82)).apply {
-                    weight = 1f; setMargins(if (idx == 0) 0 else dp(6), 0, 0, 0)
-                }
-                tvFocus(this, bg)
-                if (firstFocus == null) firstFocus = this
-                setOnClickListener { t.click() }
             }
-            card.addView(TextView(this@HomeActivity).apply { text = t.icon; textSize = 18f; setTextColor(Color.WHITE) })
-            card.addView(TextView(this@HomeActivity).apply {
-                text = t.title; textSize = 14f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD); maxLines = 1
-            })
-            card.addView(TextView(this@HomeActivity).apply {
-                text = t.sub; textSize = 10f; setTextColor(Color.parseColor("#E2E8F0")); maxLines = 1
-            })
-            addView(card)
+            llFavourites.addView(row)
         }
-    }
-
-    private fun cardsRow(items: List<MediaItemModel>, hint: String) = HorizontalScrollView(this).apply {
-        isFocusable = false
-        val row = LinearLayout(this@HomeActivity).apply { orientation = LinearLayout.HORIZONTAL }
-        if (items.isEmpty()) {
-            row.addView(TextView(this@HomeActivity).apply { text = hint; textSize = 12f; setTextColor(Color.parseColor("#64748B")); setPadding(dp(6), dp(6), dp(6), dp(6)) })
-        } else items.forEach { item ->
-            val cardBg = GradientDrawable().apply { setColor(Color.parseColor("#111827")); setStroke(dp(1), Color.parseColor("#334155")); cornerRadius = dp(12).toFloat() }
-            val card = LinearLayout(this@HomeActivity).apply {
-                orientation = LinearLayout.VERTICAL; background = cardBg
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                layoutParams = LinearLayout.LayoutParams(dp(200), -2).apply { rightMargin = dp(10) }
-                tvFocus(this, cardBg)
-                setOnClickListener { playInline(item) }
-            }
-            card.addView(TextView(this@HomeActivity).apply { text = item.name; textSize = 13f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD); maxLines = 1 })
-            card.addView(TextView(this@HomeActivity).apply { text = item.category; textSize = 10f; setTextColor(Color.parseColor("#22D3EE")); maxLines = 1 })
-            row.addView(card)
-        }
-        addView(row)
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
-    data class TileData(val icon: String, val title: String, val sub: String, val c1: String, val c2: String, val click: () -> Unit)
 }
