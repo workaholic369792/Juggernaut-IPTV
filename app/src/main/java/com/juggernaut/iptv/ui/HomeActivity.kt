@@ -27,13 +27,13 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var btnRefreshEpg: TextView
 
     private var lastEpgRefreshMs: Long = 0L
-    private val epgIntervalMs = 8 * 60 * 60 * 1000L // 8 hours
+    private val epgIntervalMs = 8 * 60 * 60 * 1000L
     private val prefsKeyLastEpg = "LAST_EPG_REFRESH_MS"
 
     private val epgTicker = object : Runnable {
         override fun run() {
             maybeAutoRefreshEpg(force = false)
-            tvDate.postDelayed(this, 60_000) // check every minute
+            tvDate.postDelayed(this, 60_000)
         }
     }
 
@@ -49,7 +49,6 @@ class HomeActivity : AppCompatActivity() {
             setPadding(dp(32), dp(20), dp(32), dp(16))
         }
 
-        // Header Row: Logo + Date (logo bigger)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -72,7 +71,6 @@ class HomeActivity : AppCompatActivity() {
         header.addView(tvDate)
         root.addView(header)
 
-        // Slim EPG Status Bar
         val epgRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -111,13 +109,11 @@ class HomeActivity : AppCompatActivity() {
         epgRow.addView(btnRefreshEpg)
         root.addView(epgRow)
 
-        // 6 Main Cards Grid
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) }
         }
 
-        // Row 1
         val row1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) }
@@ -133,7 +129,6 @@ class HomeActivity : AppCompatActivity() {
         })
         grid.addView(row1)
 
-        // Row 2
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         row2.addView(makeCard("🏆", "Sports", "NFL • NBA • UFC", "#0D9488", "#14B8A6") {
             startActivity(Intent(this@HomeActivity, SportsActivity::class.java))
@@ -148,7 +143,6 @@ class HomeActivity : AppCompatActivity() {
 
         root.addView(grid)
 
-        // Favourites Section
         root.addView(TextView(this).apply {
             text = "★ Favourites"
             textSize = 18f
