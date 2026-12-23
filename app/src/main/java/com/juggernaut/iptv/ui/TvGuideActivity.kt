@@ -471,9 +471,16 @@ class TvGuideActivity : AppCompatActivity() {
                     }
                     if (!isPast) {
                         v.setOnFocusChangeListener { view, f ->
-                            if (f) { setStage(2, false); view.setBackgroundColor(Color.parseColor("#D1D5DB")); view.setTextColor(Color.BLACK) }
-                            else { view.setBackgroundColor(Color.parseColor(if (isNow) "#2B3038" else "#1C2127")); view.setTextColor(Color.parseColor("#E5E7EB")) }
-                        }
+    val tv = view as TextView
+    if (f) {
+        setStage(2, false)
+        tv.setBackgroundColor(Color.parseColor("#D1D5DB"))
+        tv.setTextColor(Color.BLACK)
+    } else {
+        tv.setBackgroundColor(Color.parseColor(if (isNow) "#2B3038" else "#1C2127"))
+        tv.setTextColor(Color.parseColor("#E5E7EB"))
+    }
+}
                         v.setOnClickListener { setStage(2, false); onProgramTap(item, p) }
                         if (firstBlock == null) firstBlock = v
                     }
