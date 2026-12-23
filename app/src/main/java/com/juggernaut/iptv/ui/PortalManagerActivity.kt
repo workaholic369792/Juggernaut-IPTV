@@ -174,6 +174,9 @@ class PortalManagerActivity : AppCompatActivity() {
             IptvRepository.clearAll()
             val res = IptvRepository.loadAllContent(p.toConfig())
             if (res.isSuccess) {
+                getSharedPreferences("juggernaut_prefs", MODE_PRIVATE)
+                    .edit().putLong("LAST_EPG_REFRESH_MS", System.currentTimeMillis()).apply()
+
                 val savedGroups = prefs.getSelectedGroups(ContentType.LIVE.name)
                 val hasMatching = savedGroups.isNotEmpty() &&
                         IptvRepository.rawLive.any { savedGroups.contains(it.category.ifBlank { "General" }) }
