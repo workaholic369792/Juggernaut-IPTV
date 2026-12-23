@@ -393,6 +393,7 @@ class TvGuideActivity : AppCompatActivity() {
         }
     }
         private fun fillGuideGaps(
+        channelId: String,
         progs: List<IptvRepository.GuideProgram>,
         dStart: Long,
         dEnd: Long,
@@ -412,6 +413,7 @@ class TvGuideActivity : AppCompatActivity() {
 
             if (s > cursor) {
                 out.add(IptvRepository.GuideProgram(
+                    channelId = channelId,
                     title = "No information",
                     startMs = cursor,
                     endMs = s
@@ -426,6 +428,7 @@ class TvGuideActivity : AppCompatActivity() {
 
         if (cursor < windowEnd) {
             out.add(IptvRepository.GuideProgram(
+                channelId = channelId,
                 title = "No information",
                 startMs = cursor,
                 endMs = windowEnd
@@ -485,48 +488,40 @@ class TvGuideActivity : AppCompatActivity() {
             }
             val rawProgs = IptvRepository.getProgramsForChannel(item, dStart, dEnd)
                 .sortedBy { it.startMs }
-            val displayProgs = fillGuideGaps(rawProgs, dStart, dEnd, pastCutoff, futureCutoff)
+            val displayProgs = fillGuideGaps(item.id, rawProgs, dStart, dEnd, pastCutoff, futureCutoff)
 
-            if (displayProgs.isEmpty()) {
-                row.addView(TextView(this).apply {
-                    text = "No information"; textSize = 14f; setTextColor(Color.parseColor("#6B7280"))
-                    gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), 0)
-                    setBackgroundColor(Color.parseColor("#14181F"))
-                }, FrameLayout.LayoutParams(totalW, dp(rowH - 2)).apply { topMargin = dp(1) })
-            } else {
-                displayProgs.forEach { p ->
-                    val sMin = ((p.startMs - dStart) / 60_000.0).coerceIn(0.0, (timelineHours * 60).toDouble())
-                    val eMin = ((p.endMs - dStart) / 60_000.0).coerceIn(sMin, (timelineHours * 60).toDouble())
-                    val isNow = now in p.startMs..p.endMs
-                    val isPast = p.endMs <= now
-                    val v = TextView(this).apply {
-                        text = p.title.ifBlank { "No information" }
-                        textSize = 14f
-                        setTextColor(Color.parseColor(if (isPast) "#5B6573" else "#E5E7EB"))
-                        gravity = Gravity.CENTER_VERTICAL; maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.END; setPadding(dp(12), 0, dp(12), 0)
-                        setBackgroundColor(Color.parseColor(when {
-                            isPast -> "#14181F"
-                            isNow -> "#2B3038"
-                            else -> "#1C2127"
-                        }))
-                        isFocusable = !isPast
-                        isFocusableInTouchMode = false
-                    }
-                    if (!isPast) {
-                        v.setOnFocusChangeListener { view, f ->
-                            val tv = view as TextView
-                            if (f) { setStage(2, false); tv.setBackgroundColor(Color.parseColor("#D1D5DB")); tv.setTextColor(Color.BLACK) }
-                            else { tv.setBackgroundColor(Color.parseColor(if (isNow) "#2B3038" else "#1C2127")); tv.setTextColor(Color.parseColor("#E5E7EB")) }
-                        }
-                        v.setOnClickListener { setStage(2, false); onProgramTap(item, p) }
-                        if (firstBlock == null) firstBlock = v
-                    }
-                    row.addView(v, FrameLayout.LayoutParams(
-                        dp(((eMin - sMin).coerceAtLeast(15.0) * dpMin).toInt()).coerceAtLeast(dp(30)),
-                        dp(rowH - 2)
-                    ).apply { leftMargin = dp((sMin * dpMin).toInt()); topMargin = dp(1) })
+            displayProgs.forEach { p ->
+                val sMin = ((p.startMs - dStart) / 60_000.0).coerceIn(0.0, (timelineHours * 60).toDouble())
+                val eMin = ((p.endMs - dStart) / 60_000.0).coerceIn(sMin, (timelineHours * 60).toDouble())
+                val isNow = now in p.startMs..p.endMs
+                val isPast = p.endMs <= now
+                val v = TextView(this).apply {
+                    text = p.title.ifBlank { "No information" }
+                    textSize = 14f
+                    setTextColor(Color.parseColor(if (isPast) "#5B6573" else "#E5E7EB"))
+                    gravity = Gravity.CENTER_VERTICAL; maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END; setPadding(dp(12), 0, dp(12), 0)
+                    setBackgroundColor(Color.parseColor(when {
+                        isPast -> "#14181F"
+                        isNow -> "#2B3038"
+                        else -> "#1C2127"
+                    }))
+                    isFocusable = !isPast
+                    isFocusableInTouchMode = false
                 }
+                if (!isPast) {
+                    v.setOnFocusChangeListener { view, f ->
+                        val tv = view as TextView
+                        if (f) { setStage(2, false); tv.setBackgroundColor(Color.parseColor("#D1D5DB")); tv.setTextColor(Color.BLACK) }
+                        else { tv.setBackgroundColor(Color.parseColor(if (isNow) "#2B3038" else "#1C2127")); tv.setTextColor(Color.parseColor("#E5E7EB")) }
+                    }
+                    v.setOnClickListener { setStage(2, false); onProgramTap(item, p) }
+                    if (firstBlock == null) firstBlock = v
+                }
+                row.addView(v, FrameLayout.LayoutParams(
+                    dp(((eMin - sMin).coerceAtLeast(15.0) * dpMin).toInt()).coerceAtLeast(dp(30)),
+                    dp(rowH - 2)
+                ).apply { leftMargin = dp((sMin * dpMin).toInt()); topMargin = dp(1) })
             }
             llRight.addView(row)
         }
