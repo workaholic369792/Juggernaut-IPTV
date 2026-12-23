@@ -391,3 +391,213 @@ class TvGuideActivity : AppCompatActivity() {
             maybeMore(y, svRight)
         }
     }
+    private fun rebuild(focusFirst: Boolean) {
+        llLeft.removeAllViews(); llRight.removeAllViews()
+        filteredCount = channels.size
+        val (dStart, dEnd) = IptvRepository.getDayBounds(0)
+        val now = System.currentTimeMillis()
+        val pastCutoff = now - 4 * 3600_000L
+        val futureCutoff = now + 8 * 3600_000L
+        val totalW = dp((24 * 60 * dpMin).toInt())
+        var firstBlock: View? = null
+
+        channels.take(limit).forEachIndexed { idx, item ->
+            val leftRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+                layoutParams = LinearLayout.LayoutParams(dp(leftW), dp(rowH))
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#11161D")); setStroke(dp(1), Color.parseColor("#1F2733"))
+                }
+            }
+            leftRow.addView(TextView(this).apply {
+                text = (idx + 1).toString(); textSize = 12f; setTextColor(Color.parseColor("#60A5FA"))
+                gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(dp(22), -2)
+            })
+            val logoFrame = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(42), dp(32)).apply { rightMargin = dp(8) }
+                background = GradientDrawable().apply { setColor(Color.parseColor("#1B2430")); cornerRadius = dp(6).toFloat() }
+            }
+            val iv = ImageView(this).apply {
+                layoutParams = FrameLayout.LayoutParams(-1, -1); scaleType = ImageView.ScaleType.CENTER_INSIDE
+            }
+            val fb = TextView(this).apply {
+                text = item.name.substringAfter(":").trim().ifBlank { item.name }.take(3).uppercase()
+                textSize = 10f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                layoutParams = FrameLayout.LayoutParams(-1, -1)
+            }
+            logoFrame.addView(iv); logoFrame.addView(fb); leftRow.addView(logoFrame)
+            loadLogo(item.logoUrl, iv, fb)
+            leftRow.addView(TextView(this).apply {
+                text = item.name; textSize = 13f; setTextColor(Color.parseColor("#F1F5F9"))
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            })
+            llLeft.addView(leftRow)
+
+            val row = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(totalW, dp(rowH))
+                setBackgroundColor(Color.parseColor("#0D1218"))
+            }
+            val progs = IptvRepository.getProgramsForChannel(item, dStart, dEnd)
+                .sortedBy { it.startMs }
+                .filter { it.endMs > pastCutoff && it.startMs < futureCutoff }
+
+            if (progs.isEmpty()) {
+                row.addView(TextView(this).apply {
+                    text = "No information"; textSize = 14f; setTextColor(Color.parseColor("#6B7280"))
+                    gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), 0)
+                    setBackgroundColor(Color.parseColor("#14181F"))
+                }, FrameLayout.LayoutParams(totalW, dp(rowH - 2)).apply { topMargin = dp(1) })
+            } else {
+                progs.forEach { p ->
+                    val sMin = ((p.startMs - dStart) / 60_000.0).coerceIn(0.0, 1440.0)
+                    val eMin = ((p.endMs - dStart) / 60_000.0).coerceIn(sMin, 1440.0)
+                    val isNow = now in p.startMs..p.endMs
+                    val isPast = p.endMs <= now
+                    val v = TextView(this).apply {
+                        text = p.title.ifBlank { "No information" }
+                        textSize = 14f
+                        setTextColor(Color.parseColor(if (isPast) "#5B6573" else "#E5E7EB"))
+                        gravity = Gravity.CENTER_VERTICAL; maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END; setPadding(dp(12), 0, dp(12), 0)
+                        setBackgroundColor(Color.parseColor(when {
+                            isPast -> "#14181F"
+                            isNow -> "#2B3038"
+                            else -> "#1C2127"
+                        }))
+                        isFocusable = !isPast
+                        isFocusableInTouchMode = false
+                    }
+                    if (!isPast) {
+                        v.setOnFocusChangeListener { view, f ->
+                            if (f) { setStage(2, false); view.setBackgroundColor(Color.parseColor("#D1D5DB")); view.setTextColor(Color.BLACK) }
+                            else { view.setBackgroundColor(Color.parseColor(if (isNow) "#2B3038" else "#1C2127")); view.setTextColor(Color.parseColor("#E5E7EB")) }
+                        }
+                        v.setOnClickListener { setStage(2, false); onProgramTap(item, p) }
+                        if (firstBlock == null) firstBlock = v
+                    }
+                    row.addView(v, FrameLayout.LayoutParams(
+                        dp(((eMin - sMin).coerceAtLeast(15.0) * dpMin).toInt()).coerceAtLeast(dp(30)),
+                        dp(rowH - 2)
+                    ).apply { leftMargin = dp((sMin * dpMin).toInt()); topMargin = dp(1) })
+                }
+            }
+            llRight.addView(row)
+        }
+        if (focusFirst && firstBlock != null && stage == 2) llRight.post { firstBlock?.requestFocus() }
+        updateNow()
+    }
+
+    private fun loadLogo(url: String, iv: ImageView, fb: TextView) {
+        if (url.isBlank()) { iv.visibility = View.GONE; fb.visibility = View.VISIBLE; return }
+        iv.tag = url
+        Thread {
+            val bmp = try {
+                val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
+                http.newCall(req).execute().use { r ->
+                    if (r.isSuccessful) BitmapFactory.decodeStream(r.body?.byteStream()) else null
+                }
+            } catch (_: Throwable) { null }
+            runOnUiThread {
+                if (iv.tag == url && bmp != null) {
+                    iv.setImageBitmap(bmp); iv.visibility = View.VISIBLE; fb.visibility = View.GONE
+                } else { iv.visibility = View.GONE; fb.visibility = View.VISIBLE }
+            }
+        }.start()
+    }
+
+    private fun clearPreview() {
+        player?.pause(); inlineItem = null; previewView.player = null
+    }
+
+    private fun onProgramTap(item: MediaItemModel, p: IptvRepository.GuideProgram) {
+        val now = System.currentTimeMillis()
+        if (p.startMs > now) {
+            AlertDialog.Builder(this).setTitle("Record this show?")
+                .setMessage("${p.title}\n${item.name}\n${timeFmt.format(Date(p.startMs))} – ${timeFmt.format(Date(p.endMs))}")
+                .setPositiveButton("Record") { _, _ -> Toast.makeText(this, "Recording scheduled: ${p.title}", Toast.LENGTH_SHORT).show() }
+                .setNeutralButton("Play Channel") { _, _ -> playInline(item) }
+                .setNegativeButton("Cancel", null).show()
+        } else if (now in p.startMs..p.endMs) {
+            playInline(item)
+        }
+    }
+
+    private fun playInline(item: MediaItemModel) {
+        prefs.addRecentItem(item)
+        val exo = player ?: buildExo().also { player = it }
+        previewView.player = exo
+        exo.setMediaItem(MediaItem.fromUri(item.streamUrl))
+        exo.prepare(); exo.playWhenReady = true
+        inlineItem = item
+        tvInfoTitle.text = item.name
+        tvSourceGroup.text = selectedGroup
+    }
+
+    private fun buildExo(): ExoPlayer {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("IPTVSmarters/1.0")
+            .setConnectTimeoutMs(15000).setReadTimeoutMs(15000)
+            .setAllowCrossProtocolRedirects(true)
+        return ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory)).build()
+    }
+
+    private fun openFull(item: MediaItemModel?) {
+        if (item == null) return
+        launchedFullPlayer = true
+        player?.pause()
+        startActivity(Intent(this, PlayerActivity::class.java).apply {
+            putExtra("STREAM_URL", item.streamUrl); putExtra("TITLE", item.name)
+        })
+    }
+
+    private fun updateNow() {
+        rulerClock.text = rulerFmt.format(Calendar.getInstance().time)
+        val c = Calendar.getInstance()
+        val x = dp(((c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)) * dpMin).toInt()).toFloat()
+        nowLine.translationX = x; nowDot.translationX = x - dp(4)
+    }
+
+    private fun scrollNow() {
+        hScroll.postDelayed({
+            val c = Calendar.getInstance()
+            val mins = c.get(Calendar.HOUR_OF_DAY) * 60f + c.get(Calendar.MINUTE)
+            val nowX = dp((mins * dpMin).toInt())
+            hScroll.scrollTo((nowX - hScroll.width / 2).coerceAtLeast(0), 0)
+        }, 250)
+    }
+
+    private fun maybeMore(y: Int, sv: ScrollView) {
+        val child = sv.getChildAt(0) ?: return
+        if (!loadingMore && limit < filteredCount && y >= child.height - sv.height - dp(140)) {
+            loadingMore = true; limit += 60; rebuild(false)
+            sv.post { sv.scrollTo(sv.scrollX, y); loadingMore = false }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val saved = prefs.getSelectedGroups(ContentType.LIVE.name)
+        if (saved.isNotEmpty()) IptvRepository.applyGroupFilter(saved)
+        val updated = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+        if (updated.size != channels.size || updated.map { it.streamUrl } != channels.map { it.streamUrl }) {
+            channels = updated; limit = 60
+            if (stage < 2) setStage(stage, false)
+            rebuild(false)
+        } else if (stage < 2) {
+            rebuildGroupsPanel()
+        }
+        if (launchedFullPlayer) {
+            launchedFullPlayer = false
+            player?.pause(); inlineItem = null; previewView.player = null
+            setStage(1, false)
+            rebuild(false)
+        }
+    }
+
+    override fun onStop() { super.onStop(); player?.pause() }
+    override fun onDestroy() { player?.release(); player = null; super.onDestroy() }
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+}
