@@ -6,14 +6,15 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
-import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
 import com.juggernaut.iptv.model.ContentType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -25,9 +26,22 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var llFavourites: LinearLayout
     private lateinit var btnRefreshEpg: TextView
 
+    private var lastEpgRefreshMs: Long = 0L
+    private val epgIntervalMs = 8 * 60 * 60 * 1000L // 8 hours
+    private val prefsKeyLastEpg = "LAST_EPG_REFRESH_MS"
+
+    private val epgTicker = object : Runnable {
+        override fun run() {
+            maybeAutoRefreshEpg(force = false)
+            tvDate.postDelayed(this, 60_000) // check every minute
+        }
+    }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         prefs = PrefsManager(this)
+        lastEpgRefreshMs = getSharedPreferences("juggernaut_prefs", MODE_PRIVATE)
+            .getLong(prefsKeyLastEpg, 0L)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -35,7 +49,7 @@ class HomeActivity : AppCompatActivity() {
             setPadding(dp(32), dp(20), dp(32), dp(16))
         }
 
-        // Header Row: Logo + Date (logo made bigger)
+        // Header Row: Logo + Date (logo bigger)
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -58,7 +72,7 @@ class HomeActivity : AppCompatActivity() {
         header.addView(tvDate)
         root.addView(header)
 
-        // Slim EPG Status Bar (moved up cleanly)
+        // Slim EPG Status Bar
         val epgRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -90,14 +104,14 @@ class HomeActivity : AppCompatActivity() {
                 cornerRadius = dp(10).toFloat()
             }
             isFocusable = true
-            setOnClickListener { refreshEpg() }
+            setOnClickListener { refreshEpg(manual = true) }
         }
 
         epgRow.addView(tvEpgStatus)
         epgRow.addView(btnRefreshEpg)
         root.addView(epgRow)
 
-        // 6 Main Cards Grid (moved up into where Watch was)
+        // 6 Main Cards Grid
         val grid = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) }
@@ -134,7 +148,7 @@ class HomeActivity : AppCompatActivity() {
 
         root.addView(grid)
 
-        // Favourites Section (moved up cleanly)
+        // Favourites Section
         root.addView(TextView(this).apply {
             text = "★ Favourites"
             textSize = 18f
@@ -157,12 +171,55 @@ class HomeActivity : AppCompatActivity() {
         setContentView(root)
         updateClock()
         refreshFavourites()
+        maybeAutoRefreshEpg(force = false)
     }
 
     override fun onResume() {
         super.onResume()
         updateClock()
         refreshFavourites()
+        maybeAutoRefreshEpg(force = false)
+        tvDate.removeCallbacks(epgTicker)
+        tvDate.post(epgTicker)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        tvDate.removeCallbacks(epgTicker)
+    }
+
+    private fun maybeAutoRefreshEpg(force: Boolean) {
+        val now = System.currentTimeMillis()
+        val elapsed = now - lastEpgRefreshMs
+        if (force || lastEpgRefreshMs == 0L || elapsed >= epgIntervalMs) {
+            refreshEpg(manual = false)
+        }
+    }
+
+    private fun refreshEpg(manual: Boolean) {
+        val active = prefs.getSavedPortals().firstOrNull { it.id == prefs.getActivePortalId() }
+            ?: prefs.getSavedPortals().firstOrNull()
+        if (active == null) {
+            tvEpgStatus.text = "EPG: No active playlist"
+            return
+        }
+        if (manual) tvEpgStatus.text = "EPG: Refreshing..."
+        else tvEpgStatus.text = "EPG: Auto-updating..."
+
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                IptvRepository.clearAll()
+                IptvRepository.loadAllContent(active.toConfig())
+            }
+            if (res.isSuccess) {
+                lastEpgRefreshMs = System.currentTimeMillis()
+                getSharedPreferences("juggernaut_prefs", MODE_PRIVATE)
+                    .edit().putLong(prefsKeyLastEpg, lastEpgRefreshMs).apply()
+                tvEpgStatus.text = "EPG: Built-in guide active"
+            } else {
+                tvEpgStatus.text = "EPG: Refresh failed"
+            }
+        }
     }
 
     private fun makeCard(
@@ -218,23 +275,6 @@ class HomeActivity : AppCompatActivity() {
     private fun updateClock() {
         val fmt = SimpleDateFormat("MM/dd/yyyy • h:mm a", Locale.US)
         tvDate.text = fmt.format(Date())
-    }
-
-    private fun refreshEpg() {
-        val active = prefs.getSavedPortals().firstOrNull { it.id == prefs.getActivePortalId() }
-        if (active == null) {
-            tvEpgStatus.text = "EPG: No active playlist"
-            return
-        }
-        tvEpgStatus.text = "EPG: Refreshing..."
-        lifecycleScope.launch {
-            val res = IptvRepository.loadAllContent(active.toConfig())
-            if (res.isSuccess) {
-                tvEpgStatus.text = "EPG: Built-in guide active"
-            } else {
-                tvEpgStatus.text = "EPG: Error refreshing"
-            }
-        }
     }
 
     private fun refreshFavourites() {
