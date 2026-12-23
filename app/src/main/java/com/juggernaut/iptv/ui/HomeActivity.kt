@@ -220,55 +220,54 @@ class HomeActivity : AppCompatActivity() {
     }
 
     private fun makeCard(
-        icon: String,
-        title: String,
-        subtitle: String,
-        colorStart: String,
-        colorEnd: String,
-        onClick: () -> Unit
-    ): LinearLayout {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            layoutParams = LinearLayout.LayoutParams(0, dp(96), 1f).apply {
-                rightMargin = dp(12)
-            }
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
-                Color.parseColor(colorStart),
-                Color.parseColor(colorEnd)
-            )).apply {
-                cornerRadius = dp(16).toFloat()
-            }
-            isFocusable = true
-            isClickable = true
-            setOnClickListener { onClick() }
+    icon: String,
+    title: String,
+    subtitle: String,
+    colorStart: String,
+    colorEnd: String,
+    onClick: () -> Unit
+): LinearLayout {
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(16), dp(10), dp(16), dp(10))
+        layoutParams = LinearLayout.LayoutParams(0, dp(112), 1f).apply {
+            rightMargin = dp(12)
         }
-
-        card.addView(TextView(this).apply {
-            text = icon
-            textSize = 22f
-            setPadding(0, 0, 0, dp(4))
-        })
-        card.addView(TextView(this).apply {
-            text = title
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-        })
-        card.addView(TextView(this).apply {
-            text = subtitle
-            textSize = 12f
-            setTextColor(Color.parseColor("#E2E8F0"))
-        })
-
-        card.setOnFocusChangeListener { _, f ->
-            card.animate().scaleX(if (f) 1.04f else 1f).scaleY(if (f) 1.04f else 1f).setDuration(100).start()
+        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
+            Color.parseColor(colorStart),
+            Color.parseColor(colorEnd)
+        )).apply {
+            cornerRadius = dp(16).toFloat()
         }
-
-        return card
+        isFocusable = true
+        isClickable = true
+        setOnClickListener { onClick() }
     }
 
+    card.addView(TextView(this).apply {
+        text = icon
+        textSize = 20f
+        setPadding(0, 0, 0, dp(2))
+    })
+    card.addView(TextView(this).apply {
+        text = title
+        textSize = 16f
+        setTextColor(Color.WHITE)
+        setTypeface(null, Typeface.BOLD)
+    })
+    card.addView(TextView(this).apply {
+        text = subtitle
+        textSize = 12f
+        setTextColor(Color.parseColor("#E2E8F0"))
+    })
+
+    card.setOnFocusChangeListener { _, f ->
+        card.animate().scaleX(if (f) 1.04f else 1f).scaleY(if (f) 1.04f else 1f).setDuration(100).start()
+    }
+
+    return card
+    }
     private fun updateClock() {
         val fmt = SimpleDateFormat("MM/dd/yyyy • h:mm a", Locale.US)
         tvDate.text = fmt.format(Date())
