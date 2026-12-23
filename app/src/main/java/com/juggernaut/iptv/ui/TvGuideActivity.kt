@@ -50,7 +50,7 @@ class TvGuideActivity : AppCompatActivity() {
     private var syncing = false
     private var loadingMore = false
     private var launchedFullPlayer = false
-    private var expandedPortalId: String? = null
+    private val expandedPortalIds = mutableSetOf<String>()
 
     private lateinit var rootRow: LinearLayout
     private lateinit var menuContainer: FrameLayout
@@ -82,7 +82,8 @@ class TvGuideActivity : AppCompatActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         prefs = PrefsManager(this)
-        expandedPortalId = prefs.getActivePortalId()
+        expandedPortalIds.clear()
+        prefs.getActivePortalId()?.let { expandedPortalIds.add(it) }
         channels = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
 
         rootRow = LinearLayout(this).apply {
@@ -190,28 +191,22 @@ class TvGuideActivity : AppCompatActivity() {
     private fun rebuildGroupsPanel() {
         val portals = prefs.getSavedPortals()
         val activeId = prefs.getActivePortalId()
-        val currentExpanded = expandedPortalId ?: activeId
-        expandedPortalId = currentExpanded
         val groupsMap = portals.associate { it.id to buildGroupsForPortal(it) }
 
         val newPanel = TvGuidePanels.buildGroupsPanel(
             act = this,
             portals = portals,
-            expandedPortalId = currentExpanded,
+            expandedPortalIds = expandedPortalIds,
+            activePortalId = activeId,
             groupsByPortalId = groupsMap,
             selectedGroup = selectedGroup,
             onPortalClick = { portal ->
-                if (expandedPortalId == portal.id) {
-                    expandedPortalId = null
-                    rebuildGroupsPanel()
+                if (expandedPortalIds.contains(portal.id)) {
+                    expandedPortalIds.remove(portal.id)
                 } else {
-                    expandedPortalId = portal.id
-                    if (portal.id != activeId) {
-                        loadPortal(portal) { rebuildGroupsPanel() }
-                    } else {
-                        rebuildGroupsPanel()
-                    }
+                    expandedPortalIds.add(portal.id)
                 }
+                rebuildGroupsPanel()
             },
             onGroupClick = { portal, group ->
                 selectedGroup = group
@@ -391,6 +386,7 @@ class TvGuideActivity : AppCompatActivity() {
             maybeMore(y, svRight)
         }
     }
+
     private fun rebuild(focusFirst: Boolean) {
         llLeft.removeAllViews(); llRight.removeAllViews()
         filteredCount = channels.size
@@ -447,7 +443,7 @@ class TvGuideActivity : AppCompatActivity() {
                 row.addView(TextView(this).apply {
                     text = "No information"; textSize = 14f; setTextColor(Color.parseColor("#6B7280"))
                     gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), 0)
-                    setBackgroundColor(Color.parseColor("#14181F"))
+                                        setBackgroundColor(Color.parseColor("#14181F"))
                 }, FrameLayout.LayoutParams(totalW, dp(rowH - 2)).apply { topMargin = dp(1) })
             } else {
                 progs.forEach { p ->
@@ -471,16 +467,10 @@ class TvGuideActivity : AppCompatActivity() {
                     }
                     if (!isPast) {
                         v.setOnFocusChangeListener { view, f ->
-    val tv = view as TextView
-    if (f) {
-        setStage(2, false)
-        tv.setBackgroundColor(Color.parseColor("#D1D5DB"))
-        tv.setTextColor(Color.BLACK)
-    } else {
-        tv.setBackgroundColor(Color.parseColor(if (isNow) "#2B3038" else "#1C2127"))
-        tv.setTextColor(Color.parseColor("#E5E7EB"))
-    }
-}
+                            val tv = view as TextView
+                            if (f) { setStage(2, false); tv.setBackgroundColor(Color.parseColor("#D1D5DB")); tv.setTextColor(Color.BLACK) }
+                            else { tv.setBackgroundColor(Color.parseColor(if (isNow) "#2B3038" else "#1C2127")); tv.setTextColor(Color.parseColor("#E5E7EB")) }
+                        }
                         v.setOnClickListener { setStage(2, false); onProgramTap(item, p) }
                         if (firstBlock == null) firstBlock = v
                     }
@@ -540,6 +530,23 @@ class TvGuideActivity : AppCompatActivity() {
         inlineItem = item
         tvInfoTitle.text = item.name
         tvSourceGroup.text = selectedGroup
+
+        val (dStart, dEnd) = IptvRepository.getDayBounds(0)
+        val now = System.currentTimeMillis()
+        val current = IptvRepository.getProgramsForChannel(item, dStart, dEnd)
+            .firstOrNull { now in it.startMs..it.endMs }
+        if (current != null) {
+            tvInfoMeta.text = "${timeFmt.format(Date(current.startMs))} – ${timeFmt.format(Date(current.endMs))}"
+            val total = (current.endMs - current.startMs).coerceAtLeast(1L)
+            val remain = (current.endMs - now).coerceAtLeast(0L)
+            val pct = ((now - current.startMs) * 100 / total).toInt().coerceIn(0, 100)
+            pbProgress.progress = pct
+            tvRemaining.text = "${remain / 60_000} min"
+        } else {
+            tvInfoMeta.text = ""
+            pbProgress.progress = 0
+            tvRemaining.text = ""
+        }
     }
 
     private fun buildExo(): ExoPlayer {
