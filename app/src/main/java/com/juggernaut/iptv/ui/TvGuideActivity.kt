@@ -392,7 +392,49 @@ class TvGuideActivity : AppCompatActivity() {
             maybeMore(y, svRight)
         }
     }
-        private fun rebuild(focusFirst: Boolean) {
+        private fun fillGuideGaps(
+        progs: List<IptvRepository.GuideProgram>,
+        dStart: Long,
+        dEnd: Long,
+        pastCutoff: Long,
+        futureCutoff: Long
+    ): List<IptvRepository.GuideProgram> {
+        val out = mutableListOf<IptvRepository.GuideProgram>()
+        val windowStart = maxOf(dStart, pastCutoff)
+        val windowEnd = minOf(dEnd, futureCutoff)
+        if (windowEnd <= windowStart) return progs
+
+        var cursor = windowStart
+        progs.sortedBy { it.startMs }.forEach { p ->
+            val s = p.startMs.coerceIn(windowStart, windowEnd)
+            val e = p.endMs.coerceIn(windowStart, windowEnd)
+            if (e <= s) return@forEach
+
+            if (s > cursor) {
+                out.add(IptvRepository.GuideProgram(
+                    title = "No information",
+                    startMs = cursor,
+                    endMs = s
+                ))
+            }
+            out.add(p.copy(
+                startMs = maxOf(p.startMs, cursor),
+                endMs = p.endMs
+            ))
+            cursor = maxOf(cursor, e)
+        }
+
+        if (cursor < windowEnd) {
+            out.add(IptvRepository.GuideProgram(
+                title = "No information",
+                startMs = cursor,
+                endMs = windowEnd
+            ))
+        }
+        return out
+    }
+
+    private fun rebuild(focusFirst: Boolean) {
         llLeft.removeAllViews(); llRight.removeAllViews()
         filteredCount = channels.size
         val dStart = timelineStartMs
@@ -402,11 +444,6 @@ class TvGuideActivity : AppCompatActivity() {
         val futureCutoff = now + (timelineHours - 4) * 3600_000L
         val totalW = dp((timelineHours * 60 * dpMin).toInt())
         var firstBlock: View? = null
-
-        val placeholders = setOf(
-            "Feature Presentation", "Special Presentation",
-            "Local Programming", "No information"
-        )
 
         channels.take(limit).forEachIndexed { idx, item ->
             val leftRow = LinearLayout(this).apply {
@@ -446,14 +483,9 @@ class TvGuideActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(totalW, dp(rowH))
                 setBackgroundColor(Color.parseColor("#0D1218"))
             }
-            val progs = IptvRepository.getProgramsForChannel(item, dStart, dEnd)
+            val rawProgs = IptvRepository.getProgramsForChannel(item, dStart, dEnd)
                 .sortedBy { it.startMs }
-                .filter { it.endMs > pastCutoff && it.startMs < futureCutoff }
-
-            val realProgs = progs.filterNot { p ->
-                placeholders.any { p.title.equals(it, ignoreCase = true) }
-            }
-            val displayProgs = if (realProgs.isNotEmpty()) realProgs else progs
+            val displayProgs = fillGuideGaps(rawProgs, dStart, dEnd, pastCutoff, futureCutoff)
 
             if (displayProgs.isEmpty()) {
                 row.addView(TextView(this).apply {
