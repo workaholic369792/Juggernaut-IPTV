@@ -52,6 +52,10 @@ class TvGuideActivity : AppCompatActivity() {
     private var launchedFullPlayer = false
     private val expandedPortalIds = mutableSetOf<String>()
 
+    // Rolling timeline: always starts 4h before "now"
+    private var timelineStartMs: Long = 0L
+    private val timelineHours = 24
+
     private lateinit var rootRow: LinearLayout
     private lateinit var menuContainer: FrameLayout
     private lateinit var groupsContainer: FrameLayout
@@ -79,12 +83,21 @@ class TvGuideActivity : AppCompatActivity() {
     private val timeFmt by lazy { SimpleDateFormat("h:mm a", Locale.US) }
     private val rulerFmt by lazy { SimpleDateFormat("EEE, MMM d, h:mm a", Locale.US) }
 
+    private val timeTicker = object : Runnable {
+        override fun run() {
+            updateNow()
+            scrollNow()
+            hScroll.postDelayed(this, 60_000)
+        }
+    }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         prefs = PrefsManager(this)
         expandedPortalIds.clear()
         prefs.getActivePortalId()?.let { expandedPortalIds.add(it) }
         channels = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+        timelineStartMs = System.currentTimeMillis() - 4 * 3600_000L
 
         rootRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -235,9 +248,7 @@ class TvGuideActivity : AppCompatActivity() {
 
         groupsContainer.removeAllViews()
         groupsContainer.addView(newPanel)
-        if (stage == 1) {
-            newPanel.post { newPanel.requestFocus() }
-        }
+        if (stage == 1) newPanel.post { newPanel.requestFocus() }
     }
 
     private fun refreshChannels() {
@@ -349,11 +360,11 @@ class TvGuideActivity : AppCompatActivity() {
         hScroll = HorizontalScrollView(this@TvGuideActivity).apply {
             isHorizontalScrollBarEnabled = false; isFocusable = false
         }
-        val totalW = dp((24 * 60 * dpMin).toInt())
+        val totalW = dp((timelineHours * 60 * dpMin).toInt())
         val tl = LinearLayout(this@TvGuideActivity).apply {
             orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(totalW, -1)
         }
-        tl.addView(TimeRulerView(this@TvGuideActivity, dpMin), LinearLayout.LayoutParams(totalW, dp(rulerH)))
+        tl.addView(TimeRulerView(this@TvGuideActivity, dpMin, timelineStartMs), LinearLayout.LayoutParams(totalW, dp(rulerH)))
         llRight = LinearLayout(this@TvGuideActivity).apply {
             orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(totalW, -2)
         }
@@ -386,15 +397,16 @@ class TvGuideActivity : AppCompatActivity() {
             maybeMore(y, svRight)
         }
     }
-
-    private fun rebuild(focusFirst: Boolean) {
+         private fun rebuild(focusFirst: Boolean) {
         llLeft.removeAllViews(); llRight.removeAllViews()
         filteredCount = channels.size
-        val (dStart, dEnd) = IptvRepository.getDayBounds(0)
+        timelineStartMs = System.currentTimeMillis() - 4 * 3600_000L
+        val dStart = timelineStartMs
+        val dEnd = dStart + timelineHours * 3600_000L
         val now = System.currentTimeMillis()
         val pastCutoff = now - 4 * 3600_000L
-        val futureCutoff = now + 8 * 3600_000L
-        val totalW = dp((24 * 60 * dpMin).toInt())
+        val futureCutoff = now + (timelineHours - 4) * 3600_000L
+        val totalW = dp((timelineHours * 60 * dpMin).toInt())
         var firstBlock: View? = null
 
         channels.take(limit).forEachIndexed { idx, item ->
@@ -443,12 +455,12 @@ class TvGuideActivity : AppCompatActivity() {
                 row.addView(TextView(this).apply {
                     text = "No information"; textSize = 14f; setTextColor(Color.parseColor("#6B7280"))
                     gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), 0)
-                                        setBackgroundColor(Color.parseColor("#14181F"))
+                    setBackgroundColor(Color.parseColor("#14181F"))
                 }, FrameLayout.LayoutParams(totalW, dp(rowH - 2)).apply { topMargin = dp(1) })
             } else {
                 progs.forEach { p ->
-                    val sMin = ((p.startMs - dStart) / 60_000.0).coerceIn(0.0, 1440.0)
-                    val eMin = ((p.endMs - dStart) / 60_000.0).coerceIn(sMin, 1440.0)
+                    val sMin = ((p.startMs - dStart) / 60_000.0).coerceIn(0.0, (timelineHours * 60).toDouble())
+                    val eMin = ((p.endMs - dStart) / 60_000.0).coerceIn(sMin, (timelineHours * 60).toDouble())
                     val isNow = now in p.startMs..p.endMs
                     val isPast = p.endMs <= now
                     val v = TextView(this).apply {
@@ -531,9 +543,8 @@ class TvGuideActivity : AppCompatActivity() {
         tvInfoTitle.text = item.name
         tvSourceGroup.text = selectedGroup
 
-        val (dStart, dEnd) = IptvRepository.getDayBounds(0)
         val now = System.currentTimeMillis()
-        val current = IptvRepository.getProgramsForChannel(item, dStart, dEnd)
+        val current = IptvRepository.getProgramsForChannel(item, now - 4 * 3600_000L, now + 8 * 3600_000L)
             .firstOrNull { now in it.startMs..it.endMs }
         if (current != null) {
             tvInfoMeta.text = "${timeFmt.format(Date(current.startMs))} – ${timeFmt.format(Date(current.endMs))}"
@@ -569,18 +580,24 @@ class TvGuideActivity : AppCompatActivity() {
 
     private fun updateNow() {
         rulerClock.text = rulerFmt.format(Calendar.getInstance().time)
-        val c = Calendar.getInstance()
-        val x = dp(((c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE)) * dpMin).toInt()).toFloat()
-        nowLine.translationX = x; nowDot.translationX = x - dp(4)
+        val now = System.currentTimeMillis()
+        val minsFromStart = ((now - timelineStartMs) / 60_000.0).coerceIn(0.0, (timelineHours * 60).toDouble())
+        val x = dp((minsFromStart * dpMin).toInt()).toFloat()
+        nowLine.translationX = x
+        nowDot.translationX = x - dp(4)
     }
 
-    private fun scrollNow() {
-        hScroll.postDelayed({
-            val c = Calendar.getInstance()
-            val mins = c.get(Calendar.HOUR_OF_DAY) * 60f + c.get(Calendar.MINUTE)
-            val nowX = dp((mins * dpMin).toInt())
-            hScroll.scrollTo((nowX - hScroll.width / 2).coerceAtLeast(0), 0)
-        }, 250)
+    private fun scrollNow(attempt: Int = 0) {
+        if (hScroll.width <= 0) {
+            if (attempt < 20) hScroll.postDelayed({ scrollNow(attempt + 1) }, 100)
+            return
+        }
+        val now = System.currentTimeMillis()
+        val minsFromStart = ((now - timelineStartMs) / 60_000.0).coerceIn(0.0, (timelineHours * 60).toDouble())
+        val nowX = dp((minsFromStart * dpMin).toInt()).toFloat()
+        val anchorFraction = 0.38f
+        val target = (nowX - hScroll.width * anchorFraction).toInt().coerceAtLeast(0)
+        hScroll.scrollTo(target, 0)
     }
 
     private fun maybeMore(y: Int, sv: ScrollView) {
@@ -600,6 +617,7 @@ class TvGuideActivity : AppCompatActivity() {
             channels = updated; limit = 60
             if (stage < 2) setStage(stage, false)
             rebuild(false)
+            scrollNow()
         } else if (stage < 2) {
             rebuildGroupsPanel()
         }
@@ -608,7 +626,15 @@ class TvGuideActivity : AppCompatActivity() {
             player?.pause(); inlineItem = null; previewView.player = null
             setStage(1, false)
             rebuild(false)
+            scrollNow()
         }
+        hScroll.removeCallbacks(timeTicker)
+        hScroll.post(timeTicker)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        hScroll.removeCallbacks(timeTicker)
     }
 
     override fun onStop() { super.onStop(); player?.pause() }
