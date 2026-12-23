@@ -150,6 +150,14 @@ class PortalManagerActivity : AppCompatActivity() {
                     putExtra("PORTAL_ID", p.id)
                 })
             })
+            btnRow.addView(makeBtn("🏷 GROUPS") {
+                prefs.setActivePortalId(p.id)
+                prefs.savePortal(p.toConfig())
+                startActivity(Intent(this@PortalManagerActivity, GroupPickerActivity::class.java).apply {
+                    putExtra("RETURN_TO_CALLER", true)
+                    putExtra("PORTAL_ID", p.id)
+                })
+            })
             btnRow.addView(makeBtn("✎ RENAME") { renameDialog(p) })
             btnRow.addView(makeBtn("🗑 DELETE", Color.parseColor("#EF4444")) { confirmDelete(p) })
             card.addView(btnRow)
