@@ -27,13 +27,13 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var btnRefreshEpg: TextView
 
     private var lastEpgRefreshMs: Long = 0L
-    private val epgIntervalMs = 8 * 60 * 60 * 1000L
+    private val epgIntervalMs = 8 * 60 * 60 * 1000L // 8 hours
     private val prefsKeyLastEpg = "LAST_EPG_REFRESH_MS"
 
     private val epgTicker = object : Runnable {
         override fun run() {
-            maybeAutoRefreshEpg(force = false)
-            tvDate.postDelayed(this, 60_000)
+            maybeAutoRefreshEpg()
+            tvDate.postDelayed(this, 30 * 60 * 1000L) // check every 30 min
         }
     }
 
@@ -165,14 +165,14 @@ class HomeActivity : AppCompatActivity() {
         setContentView(root)
         updateClock()
         refreshFavourites()
-        maybeAutoRefreshEpg(force = false)
+        maybeAutoRefreshEpg()
     }
 
     override fun onResume() {
         super.onResume()
         updateClock()
         refreshFavourites()
-        maybeAutoRefreshEpg(force = false)
+        maybeAutoRefreshEpg()
         tvDate.removeCallbacks(epgTicker)
         tvDate.post(epgTicker)
     }
@@ -182,10 +182,10 @@ class HomeActivity : AppCompatActivity() {
         tvDate.removeCallbacks(epgTicker)
     }
 
-    private fun maybeAutoRefreshEpg(force: Boolean) {
+    private fun maybeAutoRefreshEpg() {
         val now = System.currentTimeMillis()
         val elapsed = now - lastEpgRefreshMs
-        if (force || lastEpgRefreshMs == 0L || elapsed >= epgIntervalMs) {
+        if (lastEpgRefreshMs == 0L || elapsed >= epgIntervalMs) {
             refreshEpg(manual = false)
         }
     }
@@ -197,21 +197,24 @@ class HomeActivity : AppCompatActivity() {
             tvEpgStatus.text = "EPG: No active playlist"
             return
         }
-        if (manual) tvEpgStatus.text = "EPG: Refreshing..."
-        else tvEpgStatus.text = "EPG: Auto-updating..."
+
+        if (tvEpgStatus.text.contains("Refreshing") || tvEpgStatus.text.contains("Auto-updating")) return
+
+        tvEpgStatus.text = if (manual) "EPG: Refreshing..." else "EPG: Auto-updating..."
 
         lifecycleScope.launch {
             val res = withContext(Dispatchers.IO) {
-                IptvRepository.clearAll()
+                // Do NOT clearAll() — keep current guide alive
                 IptvRepository.loadAllContent(active.toConfig())
             }
-            if (res.isSuccess) {
+            if (res.isSuccess && (IptvRepository.liveItems.isNotEmpty() || IptvRepository.rawLive.isNotEmpty())) {
                 lastEpgRefreshMs = System.currentTimeMillis()
                 getSharedPreferences("juggernaut_prefs", MODE_PRIVATE)
                     .edit().putLong(prefsKeyLastEpg, lastEpgRefreshMs).apply()
                 tvEpgStatus.text = "EPG: Built-in guide active"
             } else {
-                tvEpgStatus.text = "EPG: Refresh failed"
+                // Keep old EPG if refresh failed or returned empty
+                tvEpgStatus.text = "EPG: Built-in guide active"
             }
         }
     }
