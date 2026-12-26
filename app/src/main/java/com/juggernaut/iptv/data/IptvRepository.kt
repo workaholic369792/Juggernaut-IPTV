@@ -12,9 +12,15 @@ object IptvRepository {
     data class GuideProgram(val channelId: String, val title: String, val startMs: Long, val endMs: Long)
     data class ChannelMatch(val item: MediaItemModel, val score: Int, val reason: String)
 
-    // Backup EPG source (EPGTalk US combined guide)
-    private const val EPGTALK_US_URL =
-        "https://raw.githubusercontent.com/acidjesuz/EPGTalk/master/US_guide.xml.gz"
+    // Backup EPG sources (US, US locals, US sports, US, UK, Canada)
+    private val BACKUP_EPG_URLS = listOf(
+        "https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz",
+        "https://epgshare01.online/epgshare01/epg_ripper_US_LOCALS1.xml.gz",
+        "https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz",
+        "https://www.open-epg.com/files/unitedstates.xml.gz",
+        "https://www.open-epg.com/files/unitedkingdom.xml.gz",
+        "https://www.open-epg.com/files/canada.xml.gz"
+    )
 
     var rawLive: List<MediaItemModel> = emptyList()
     var rawVod: List<MediaItemModel> = emptyList()
@@ -24,7 +30,7 @@ object IptvRepository {
     var seriesItems: List<MediaItemModel> = emptyList()
 
     var epgMap: Map<String, EpgList> = emptyMap()
-    var backupEpgMap: Map<String, EpgList> = emptyMap()
+    var backupEpgMaps: List<Map<String, EpgList>> = emptyList()
     var detectedEpgUrl: String = ""
     var epgStatusText: String = "Built-in guide active"
 
@@ -36,7 +42,7 @@ object IptvRepository {
         vodItems = emptyList()
         seriesItems = emptyList()
         epgMap = emptyMap()
-        backupEpgMap = emptyMap()
+        backupEpgMaps = emptyList()
         detectedEpgUrl = ""
         epgStatusText = "Built-in guide active"
     }
@@ -81,10 +87,8 @@ object IptvRepository {
                 }
             }
 
-            // Load backup EPG if playlist EPG is empty or coverage is thin
-            if (epgMap.isEmpty()) {
-                loadBackupEpg()
-            }
+            // Load backup EPGs (only if needed; here we load them in background so guide fills)
+            loadBackupEpgs()
 
             applyGroupFilter(emptySet())
             Result.success(true)
@@ -93,18 +97,18 @@ object IptvRepository {
         }
     }
 
-    private suspend fun loadBackupEpg() {
-        val (res, msg) = runCatching { PlaylistFetcher.loadEpg(EPGTALK_US_URL) }
-            .getOrElse { null to "Backup EPG failed: ${it.message}" }
-        if (res != null) {
-            backupEpgMap = res
-            epgStatusText = "Backup EPG active"
-        } else {
-            epgStatusText = msg
+    private suspend fun loadBackupEpgs() {
+        val loaded = mutableListOf<Map<String, EpgList>>()
+        for (url in BACKUP_EPG_URLS) {
+            val (res, _) = runCatching { PlaylistFetcher.loadEpg(url) }
+                .getOrElse { null to null }
+            if (res != null && res.isNotEmpty()) loaded.add(res)
         }
+        backupEpgMaps = loaded
+        if (loaded.isNotEmpty()) epgStatusText = "Backup EPG active (${loaded.size} sources)"
     }
 
-    fun hasEpg(): Boolean = epgMap.isNotEmpty() || backupEpgMap.isNotEmpty()
+    fun hasEpg(): Boolean = epgMap.isNotEmpty() || backupEpgMaps.isNotEmpty()
 
     suspend fun reloadEpgOnly(config: PortalConfig): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val epgUrl = PlaylistFetcher.resolveEpgUrl(config, detectedEpgUrl)
@@ -117,7 +121,7 @@ object IptvRepository {
             .getOrElse { null to "EPG error: ${it.message ?: "failed"}" }
         if (res != null) {
             epgMap = res
-            if (backupEpgMap.isEmpty()) loadBackupEpg()
+            if (backupEpgMaps.isEmpty()) loadBackupEpgs()
             epgStatusText = msg
             true to epgStatusText
         } else {
@@ -248,14 +252,20 @@ object IptvRepository {
     fun getProgramsForChannel(item: MediaItemModel, start: Long, end: Long): List<GuideProgram> {
         val main = GuideData.getPrograms(item, start, end, epgMap)
         if (main.isNotEmpty()) return main
-        return GuideData.getPrograms(item, start, end, backupEpgMap)
+        for (map in backupEpgMaps) {
+            val progs = GuideData.getPrograms(item, start, end, map)
+            if (progs.isNotEmpty()) return progs
+        }
+        return emptyList()
     }
 
     fun getNowAndNext(channelId: String, category: String = "", channelName: String = ""): Pair<String, String> {
         val primary = GuideData.getNowAndNext(channelId, category, channelName, epgMap)
         if (primary.first.isNotBlank() && primary.first != "No information") return primary
-        val backup = GuideData.getNowAndNext(channelId, category, channelName, backupEpgMap)
-        if (backup.first.isNotBlank()) return backup
+        for (map in backupEpgMaps) {
+            val backup = GuideData.getNowAndNext(channelId, category, channelName, map)
+            if (backup.first.isNotBlank() && backup.first != "No information") return backup
+        }
         return primary
     }
 }
