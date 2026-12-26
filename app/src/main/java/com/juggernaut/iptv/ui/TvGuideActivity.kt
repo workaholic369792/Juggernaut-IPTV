@@ -90,6 +90,23 @@ class TvGuideActivity : AppCompatActivity() {
         }
     }
 
+    private var epgRebuildScheduled = false
+
+    private val epgWaitTicker = object : Runnable {
+        override fun run() {
+            if (IptvRepository.isEpgLoading()) {
+                hScroll.postDelayed(this, 1500)
+                return
+            }
+            if (IptvRepository.hasEpg() && !epgRebuildScheduled) {
+                epgRebuildScheduled = true
+                rebuild(false)
+                scrollNow()
+            }
+            hScroll.postDelayed(this, 2000)
+        }
+    }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         prefs = PrefsManager(this)
@@ -276,6 +293,9 @@ class TvGuideActivity : AppCompatActivity() {
                 limit = 60
                 setStage(1, false)
                 refreshChannels()
+                epgRebuildScheduled = false
+                hScroll.removeCallbacks(epgWaitTicker)
+                hScroll.post(epgWaitTicker)
                 onDone?.invoke()
             } else {
                 Toast.makeText(this@TvGuideActivity, "Failed: ${res.exceptionOrNull()?.message}", Toast.LENGTH_SHORT).show()
@@ -667,11 +687,15 @@ class TvGuideActivity : AppCompatActivity() {
         }
         hScroll.removeCallbacks(timeTicker)
         hScroll.post(timeTicker)
+        epgRebuildScheduled = false
+        hScroll.removeCallbacks(epgWaitTicker)
+        hScroll.post(epgWaitTicker)
     }
 
     override fun onPause() {
         super.onPause()
         hScroll.removeCallbacks(timeTicker)
+        hScroll.removeCallbacks(epgWaitTicker)
     }
 
     override fun onStop() { super.onStop(); player?.pause() }
