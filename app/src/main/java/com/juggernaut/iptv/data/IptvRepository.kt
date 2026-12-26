@@ -103,8 +103,9 @@ object IptvRepository {
         }
     }
 
-    fun startEpgLoadInBackground(config: PortalConfig = activeConfig ?: return) {
-        if (epgLoading) return
+    fun startEpgLoadInBackground(config: PortalConfig? = activeConfig) {
+    val cfg = config ?: return
+    if (epgLoading) return
         epgLoading = true
         epgStatusText = "Loading EPG..."
         backupScope.launch {
