@@ -1,271 +1,305 @@
 package com.juggernaut.iptv.data
 
+import android.net.Uri
+import android.util.JsonReader
+import android.util.JsonToken
 import com.juggernaut.iptv.model.ContentType
 import com.juggernaut.iptv.model.EpgProgram
 import com.juggernaut.iptv.model.MediaItemModel
 import com.juggernaut.iptv.model.PortalConfig
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.BufferedReader
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 
-object IptvRepository {
-    class EpgList : ArrayList<EpgProgram>()
-    data class GuideProgram(val channelId: String, val title: String, val startMs: Long, val endMs: Long)
-    data class ChannelMatch(val item: MediaItemModel, val score: Int, val reason: String)
+internal object PlaylistFetcher {
+    private const val MAX_LIVE = 15000
+    private const val MAX_VOD = 2000
+    private const val MAX_SERIES = 500
+    private const val MAX_EPG_PROGRAMS = 150000
 
-    // Backup EPG sources (US, US locals, US sports, US, UK, Canada)
-    private val BACKUP_EPG_URLS = listOf(
-        "https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz",
-        "https://epgshare01.online/epgshare01/epg_ripper_US_LOCALS1.xml.gz",
-        "https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz",
-        "https://www.open-epg.com/files/unitedstates.xml.gz",
-        "https://www.open-epg.com/files/unitedkingdom.xml.gz",
-        "https://www.open-epg.com/files/canada.xml.gz"
-    )
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .followRedirects(true)
+        .build()
 
-    var rawLive: List<MediaItemModel> = emptyList()
-    var rawVod: List<MediaItemModel> = emptyList()
-    var rawSeries: List<MediaItemModel> = emptyList()
-    var liveItems: List<MediaItemModel> = emptyList()
-    var vodItems: List<MediaItemModel> = emptyList()
-    var seriesItems: List<MediaItemModel> = emptyList()
+    private fun req(url: String) = Request.Builder()
+        .url(url)
+        .header("User-Agent", "IPTVSmarters/1.0")
+        .build()
 
-    var epgMap: Map<String, EpgList> = emptyMap()
-    var backupEpgMaps: List<Map<String, EpgList>> = emptyList()
-    var detectedEpgUrl: String = ""
-    var epgStatusText: String = "Built-in guide active"
-
-    fun clearAll() {
-        rawLive = emptyList()
-        rawVod = emptyList()
-        rawSeries = emptyList()
-        liveItems = emptyList()
-        vodItems = emptyList()
-        seriesItems = emptyList()
-        epgMap = emptyMap()
-        backupEpgMaps = emptyList()
-        detectedEpgUrl = ""
-        epgStatusText = "Built-in guide active"
+    fun normalizeUrl(raw: String): String {
+        val t = raw.trim()
+        if (t.isBlank()) return ""
+        return if (t.contains("://")) t else "http://$t"
     }
 
-    suspend fun loadAllContent(config: PortalConfig): Result<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            detectedEpgUrl = ""
-            epgMap = emptyMap()
-            epgStatusText = "Built-in guide active"
+    fun resolveEpgUrl(config: PortalConfig, detected: String): String {
+        val explicit = normalizeUrl(config.epgUrl)
+        val looksM3u = explicit.contains("get.php", true) ||
+            explicit.contains("type=m3u", true) ||
+            explicit.endsWith(".m3u", true)
+        if (explicit.isNotBlank() && !looksM3u) return explicit
+        if (detected.isNotBlank()) return detected
+        if (config.mode == "XTREAM") {
+            val s = normalizeUrl(config.serverUrl)
+            if (s.isNotBlank() && config.username.isNotBlank())
+                return "$s/xmltv.php?username=${config.username}&password=${config.password}"
+        }
+        val m3u = normalizeUrl(config.m3uUrl)
+        if (m3u.startsWith("http", true)) {
+            val uri = Uri.parse(m3u)
+            val u = uri.getQueryParameter("username")
+            val p = uri.getQueryParameter("password")
+            val base = "${uri.scheme}://${uri.host}${if (uri.port != -1) ":${uri.port}" else ""}"
+            if (!u.isNullOrBlank() && !p.isNullOrBlank())
+                return "$base/xmltv.php?username=$u&password=$p"
+        }
+        return ""
+    }
 
-            if (config.mode == "XTREAM") {
-                val server = PlaylistFetcher.normalizeUrl(config.serverUrl)
-                if (server.isBlank() || config.username.isBlank() || config.password.isBlank())
-                    return@withContext Result.failure(Exception("Enter Server URL, Username, and Password"))
-                val c = config.copy(serverUrl = server)
-                val base = "$server/player_api.php?username=${config.username}&password=${config.password}"
-                rawLive = runCatching { PlaylistFetcher.fetchXtreamLive(c, "$base&action=get_live_streams") }.getOrElse { emptyList() }
-                rawVod = runCatching { PlaylistFetcher.fetchXtreamVod(c, "$base&action=get_vod_streams") }.getOrElse { emptyList() }
-                rawSeries = emptyList()
-                if (rawLive.isEmpty() && rawVod.isEmpty())
-                    return@withContext Result.failure(Exception("No channels found. Check Xtream login."))
-            } else {
-                val m3u = PlaylistFetcher.normalizeUrl(config.m3uUrl)
-                if (m3u.isBlank() || (!m3u.startsWith("http://", true) && !m3u.startsWith("https://", true)))
-                    return@withContext Result.failure(Exception("Enter full M3U URL starting with http://"))
-                val parsed = runCatching { PlaylistFetcher.fetchM3uStream(m3u) }.getOrElse { emptyList() }
-                if (parsed.isEmpty()) return@withContext Result.failure(Exception("No channels loaded. Check M3U URL."))
-                rawLive = parsed.filter { it.type == ContentType.LIVE }
-                rawVod = parsed.filter { it.type == ContentType.VOD }
-                rawSeries = parsed.filter { it.type == ContentType.SERIES }
-                if (rawLive.isEmpty()) rawLive = parsed
+    fun fetchXtreamLive(config: PortalConfig, url: String): List<MediaItemModel> {
+        client.newCall(req(url)).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string() ?: return emptyList()
+            if (!body.trimStart().startsWith("[")) return emptyList()
+            val arr = JSONArray(body)
+            val count = minOf(arr.length(), MAX_LIVE)
+            val list = ArrayList<MediaItemModel>(count)
+            for (i in 0 until count) {
+                val o = arr.getJSONObject(i)
+                val u = "${config.serverUrl}/live/${config.username}/${config.password}/${o.optString("stream_id")}.ts"
+                list.add(MediaItemModel(
+                    i.toString(),
+                    o.optString("name", "Unknown"),
+                    o.optString("category_name", "General"),
+                    u,
+                    o.optString("stream_icon", ""),
+                    ContentType.LIVE,
+                    o.optString("epg_channel_id", "")
+                ))
             }
+            return list
+        }
+    }
 
-            // Try the playlist's own EPG first
-            val epgUrl = PlaylistFetcher.resolveEpgUrl(config, detectedEpgUrl)
-            if (epgUrl.isNotBlank()) {
-                val (res, msg) = runCatching { PlaylistFetcher.loadEpg(epgUrl) }
-                    .getOrElse { null to "EPG error: ${it.message ?: "failed"}" }
-                if (res != null) {
-                    epgMap = res
-                    epgStatusText = msg
+    private fun readStr(jr: JsonReader): String = when (jr.peek()) {
+        JsonToken.STRING -> jr.nextString()
+        JsonToken.NUMBER -> jr.nextString()
+        else -> { jr.skipValue(); "" }
+    }
+
+    fun fetchXtreamVod(config: PortalConfig, url: String): List<MediaItemModel> {
+        return try {
+            client.newCall(req(url)).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val reader = resp.body?.charStream() ?: return emptyList()
+                val list = ArrayList<MediaItemModel>()
+                JsonReader(reader).use { jr ->
+                    jr.beginArray()
+                    var i = 0
+                    while (jr.hasNext() && i < MAX_VOD) {
+                        jr.beginObject()
+                        var name = "Unknown"; var cat = "Movies"; var logo = ""; var sid = ""; var ext = "mp4"
+                        while (jr.hasNext()) {
+                            when (jr.nextName()) {
+                                "name" -> name = readStr(jr)
+                                "category_name" -> cat = readStr(jr)
+                                "stream_icon" -> logo = readStr(jr)
+                                "stream_id" -> sid = readStr(jr)
+                                "container_extension" -> ext = readStr(jr).ifBlank { "mp4" }
+                                else -> jr.skipValue()
+                            }
+                        }
+                        jr.endObject()
+                        if (sid.isNotBlank()) {
+                            val u = "${config.serverUrl}/movie/${config.username}/${config.password}/$sid.$ext"
+                            list.add(MediaItemModel(i.toString(), name, cat, u, logo, ContentType.VOD, ""))
+                            i++
+                        }
+                    }
+                    jr.endArray()
+                }
+                list
+            }
+        } catch (_: Throwable) { emptyList() }
+    }
+
+    fun fetchM3uStream(url: String): List<MediaItemModel> {
+        client.newCall(req(url)).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val stream = resp.body?.byteStream() ?: return emptyList()
+            val items = mutableListOf<MediaItemModel>()
+            var lc = 0; var vc = 0; var sc = 0; var id = 0
+            var name = "Channel"; var group = "General"; var logo = ""; var epgId = ""
+            BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
+                for (line in lines) {
+                    if (lc >= MAX_LIVE && vc >= MAX_VOD && sc >= MAX_SERIES) break
+                    val t = line.trim()
+                    if (t.startsWith("#EXTM3U")) {
+                        val tvg = attr(t, "x-tvg-url").ifBlank { attr(t, "url-tvg") }
+                        if (tvg.isNotBlank()) IptvRepository.detectedEpgUrl = normalizeUrl(tvg)
+                    } else if (t.startsWith("#EXTINF:")) {
+                        name = t.substringAfterLast(",").trim().ifBlank { "Channel" }
+                        group = attr(t, "group-title").ifBlank { "General" }
+                        logo = attr(t, "tvg-logo")
+                        epgId = attr(t, "tvg-id")
+                    } else if (t.startsWith("http", true)) {
+                        val l = t.lowercase()
+                        val g = group.lowercase()
+                        val isLiveUrl = l.contains("/live/") || l.endsWith(".ts") || l.contains(".m3u8")
+                        val isVodUrl = l.contains("/movie/") || l.endsWith(".mp4") || l.endsWith(".mkv") || l.endsWith(".avi")
+                        val isSeriesUrl = l.contains("/series/")
+                        val isVodGroup = g.contains("vod") || g.contains("movie") || g.contains("cinema")
+                        val isLiveGroup = g.contains("live") || g.contains("24/7") || g.contains("channel") || g.contains("ppv")
+                        val type = when {
+                            isSeriesUrl -> ContentType.SERIES
+                            isLiveGroup -> ContentType.LIVE
+                            isVodGroup -> ContentType.VOD
+                            isLiveUrl -> ContentType.LIVE
+                            isVodUrl -> ContentType.VOD
+                            else -> ContentType.LIVE
+                        }
+                        if (type == ContentType.LIVE) { if (lc >= MAX_LIVE) continue; lc++ }
+                        if (type == ContentType.VOD) { if (vc >= MAX_VOD) continue; vc++ }
+                        if (type == ContentType.SERIES) { if (sc >= MAX_SERIES) continue; sc++ }
+                        items.add(MediaItemModel(id.toString(), name, group, t, logo, type, epgId))
+                        id++
+                    }
                 }
             }
+            return items
+        }
+    }
 
-            // Load backup EPGs (only if needed; here we load them in background so guide fills)
-            loadBackupEpgs()
+    private fun attr(line: String, key: String): String {
+        val k = "$key=\""
+        val s = line.indexOf(k, 0, true)
+        if (s == -1) return ""
+        val vs = s + k.length
+        val e = line.indexOf("\"", vs)
+        return if (e == -1) "" else line.substring(vs, e)
+    }
 
-            applyGroupFilter(emptySet())
-            Result.success(true)
+    private fun openStream(url: String, response: okhttp3.Response): InputStream {
+        val raw = response.body?.byteStream() ?: return "".byteInputStream()
+        val enc = response.header("Content-Encoding")?.lowercase()
+        val isGzip = url.endsWith(".gz", true) || enc == "gzip"
+        return if (isGzip) runCatching { GZIPInputStream(raw) }.getOrDefault(raw) else raw
+    }
+
+    private fun normAlias(s: String): String = s.lowercase()
+        .replace(Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264)\\b"), "")
+        .replace(Regex("\\b(east|west|central|mountain|pacific)\\b"), "")
+        .replace(Regex("(?i)^[a-z]{2,3}\\s*\\|\\s*"), "")
+        .replace(Regex("(?i)\\s*\\|\\s*.*$"), "")
+        .replace(Regex("[^a-z0-9]"), "")
+
+    fun loadEpg(url: String): Pair<Map<String, IptvRepository.EpgList>?, String> {
+        return try {
+            client.newCall(req(url)).execute().use { resp ->
+                if (!resp.isSuccessful) return null to "EPG error: HTTP ${resp.code}"
+                val stream = openStream(url, resp)
+                val parser = XmlPullParserFactory.newInstance().newPullParser()
+                parser.setInput(SanitizingReader(InputStreamReader(stream, Charsets.UTF_8)))
+
+                val map = HashMap<String, IptvRepository.EpgList>()
+                val aliases = HashMap<String, String>() // normalized display-name -> channel id
+                val f1 = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
+                val f2 = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
+                val now = System.currentTimeMillis()
+
+                var ev = parser.eventType
+                var chId = ""
+                var st = 0L
+                var en = 0L
+                var title = ""
+                var total = 0
+
+                var inChannel = false
+                var currentChannelId = ""
+                var displayName = ""
+
+                while (ev != XmlPullParser.END_DOCUMENT) {
+                    when (ev) {
+                        XmlPullParser.START_TAG -> {
+                            when (parser.name) {
+                                "channel" -> {
+                                    inChannel = true
+                                    currentChannelId = parser.getAttributeValue(null, "id")?.lowercase() ?: ""
+                                    displayName = ""
+                                }
+                                "display-name" -> if (inChannel) {
+                                    displayName = runCatching { parser.nextText() }.getOrDefault("")
+                                }
+                                "programme" -> {
+                                    chId = parser.getAttributeValue(null, "channel")?.lowercase() ?: ""
+                                    st = parseTime(parser.getAttributeValue(null, "start") ?: "", f1, f2)
+                                    en = parseTime(parser.getAttributeValue(null, "stop") ?: "", f1, f2)
+                                    title = ""
+                                }
+                                "title" -> title = runCatching { parser.nextText() }.getOrDefault("")
+                            }
+                        }
+                        XmlPullParser.END_TAG -> {
+                            when (parser.name) {
+                                "channel" -> {
+                                    if (inChannel && currentChannelId.isNotBlank() && displayName.isNotBlank()) {
+                                        val norm = normAlias(displayName)
+                                        if (norm.isNotBlank()) aliases[norm] = currentChannelId
+                                    }
+                                    inChannel = false
+                                }
+                                "programme" -> {
+                                    if (chId.isNotBlank() && title.isNotBlank() && total < MAX_EPG_PROGRAMS) {
+                                        if (en > now - 12 * 3600_000L && st < now + 48 * 3600_000L) {
+                                            map.getOrPut(chId) { IptvRepository.EpgList() }
+                                                .add(EpgProgram(chId, title.trim(), "", st, en))
+                                            total++
+                                        }
+                                    }
+                                    chId = ""
+                                    title = ""
+                                }
+                            }
+                        }
+                    }
+                    ev = parser.next()
+                }
+
+                // Apply aliases: copy EpgList for each alias pointing to same channel id
+                if (aliases.isNotEmpty()) {
+                    for ((alias, id) in aliases) {
+                        val list = map[id] ?: continue
+                        if (!map.containsKey(alias)) {
+                            map[alias] = list
+                        }
+                    }
+                }
+
+                if (map.isEmpty()) return null to "EPG 0 programs"
+                map to "EPG updated: $total programs"
+            }
         } catch (t: Throwable) {
-            Result.failure(Exception(t.message ?: "Failed to load playlist"))
+            null to "EPG error: ${t.message ?: "failed"}"
         }
     }
 
-    private suspend fun loadBackupEpgs() {
-        val loaded = mutableListOf<Map<String, EpgList>>()
-        for (url in BACKUP_EPG_URLS) {
-            val (res, _) = runCatching { PlaylistFetcher.loadEpg(url) }
-                .getOrElse { null to null }
-            if (res != null && res.isNotEmpty()) loaded.add(res)
+    private fun parseTime(raw: String, vararg f: SimpleDateFormat): Long {
+        for (fmt in f) {
+            val t = runCatching { fmt.parse(raw)?.time }.getOrNull()
+            if (t != null) return t
         }
-        backupEpgMaps = loaded
-        if (loaded.isNotEmpty()) epgStatusText = "Backup EPG active (${loaded.size} sources)"
-    }
-
-    fun hasEpg(): Boolean = epgMap.isNotEmpty() || backupEpgMaps.isNotEmpty()
-
-    suspend fun reloadEpgOnly(config: PortalConfig): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        val epgUrl = PlaylistFetcher.resolveEpgUrl(config, detectedEpgUrl)
-        if (epgUrl.isBlank()) {
-            epgStatusText = "No EPG URL found — built-in guide active"
-            return@withContext false to epgStatusText
-        }
-        epgStatusText = "Refreshing EPG..."
-        val (res, msg) = runCatching { PlaylistFetcher.loadEpg(epgUrl) }
-            .getOrElse { null to "EPG error: ${it.message ?: "failed"}" }
-        if (res != null) {
-            epgMap = res
-            if (backupEpgMaps.isEmpty()) loadBackupEpgs()
-            epgStatusText = msg
-            true to epgStatusText
-        } else {
-            epgStatusText = msg
-            false to epgStatusText
-        }
-    }
-
-    fun getAllLiveGroups(): List<String> =
-        rawLive.map { it.category.ifBlank { "General" } }.distinct().sorted()
-
-    fun applyGroupFilter(selectedLiveGroups: Set<String>) {
-        liveItems = if (selectedLiveGroups.isEmpty()) rawLive
-        else rawLive.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
-        vodItems = rawVod
-        seriesItems = rawSeries
-    }
-
-    private fun normalizeSportsText(raw: String): String = raw.lowercase()
-        .replace("+", " plus ")
-        .replace(Regex("[^a-z0-9 ]"), " ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
-
-    fun findSportsMatches(
-        league: String,
-        title: String,
-        broadcasts: List<String>,
-        limit: Int = 30
-    ): List<ChannelMatch> {
-        val pool = (rawLive.ifEmpty { liveItems })
-            .distinctBy { "${it.name.lowercase()}|${it.category.lowercase()}|${it.streamUrl}" }
-
-        val leagueTokens = when (league.uppercase()) {
-            "NFL" -> listOf("nfl", "sunday ticket", "redzone", "football", "cbs", "fox", "nbc", "espn", "prime", "ppv", "event", "sport")
-            "NBA" -> listOf("nba", "basketball", "espn", "tnt", "abc", "ppv", "event", "sport")
-            "WNBA" -> listOf("wnba", "nba", "basketball", "espn", "prime", "ion", "ppv", "event", "sport")
-            "NASCAR" -> listOf("nascar", "motorsport", "racing", "f1", "formula 1", "dirtvision", "flosports", "fox", "nbc", "ppv", "event", "sport")
-            "UFC" -> listOf("ufc", "mma", "boxing", "fight", "ppv", "event", "espn", "dazn", "sport")
-            "PFL" -> listOf("pfl", "mma", "fight", "ppv", "event", "espn", "dazn", "sport")
-            "SOCCER" -> listOf("soccer", "football", "mls", "premier", "liga", "serie", "bundesliga", "uefa", "champions", "fanatiz", "bein", "peacock", "dazn", "event", "sport")
-            "GOLF" -> listOf("golf", "pga", "lpga", "cbs", "nbc", "espn", "sport")
-            "TENNIS" -> listOf("tennis", "atp", "wta", "espn", "sky", "ppv", "event", "sport")
-            "BOWLING" -> listOf("bowl", "pba", "fox", "fs1", "espn", "sport")
-            else -> listOf("sport", "espn", "ppv", "event")
-        }
-
-        val networkTokens = mapOf(
-            "espn" to listOf("espn", "espn plus"),
-            "abc" to listOf("abc", "local abc", "abc locals"),
-            "cbs" to listOf("cbs", "local cbs", "cbs locals"),
-            "fox" to listOf("fox", "local fox", "fox locals", "fs1", "fs2"),
-            "nbc" to listOf("nbc", "local nbc", "nbc locals", "peacock"),
-            "peacock" to listOf("peacock"),
-            "prime" to listOf("prime", "amazon"),
-            "amazon" to listOf("amazon", "prime"),
-            "dazn" to listOf("dazn"),
-            "sky" to listOf("sky", "sky sports"),
-            "tnt" to listOf("tnt", "sports"),
-            "ppv" to listOf("ppv", "live events", "events")
-        )
-
-        val stopWords = setOf(
-            "vs", "at", "the", "and", "live", "cup", "series", "night",
-            "main", "event", "round", "final", "championship", "game"
-        )
-        val titleKeys = normalizeSportsText(title)
-            .split(" ")
-            .filter { it.length >= 3 && it !in stopWords }
-            .distinct()
-
-        val normBroadcasts = broadcasts.map(::normalizeSportsText).filter { it.isNotEmpty() }
-        val expandedBroadcastTokens = normBroadcasts.flatMap { b ->
-            val mapped = networkTokens.entries
-                .filter { (k, _) -> b.contains(k) }
-                .flatMap { it.value }
-            listOf(b) + mapped
-        }.distinct()
-
-        return pool.mapNotNull { ch ->
-            val name = normalizeSportsText(ch.name)
-            val cat = normalizeSportsText(ch.category)
-            var score = 0
-            var reason: String? = null
-
-            if (titleKeys.any { name.contains(it) }) {
-                score += 150
-                reason = "Event match"
-            }
-            if (hasEpg()) {
-                val (nowTitle, _) = getNowAndNext(ch.id, ch.category, ch.name)
-                val nowNorm = normalizeSportsText(nowTitle)
-                if (titleKeys.any { nowNorm.contains(it) }) {
-                    score += 125
-                    reason = reason ?: "EPG live"
-                }
-            }
-            expandedBroadcastTokens.forEachIndexed { idx, tok ->
-                when {
-                    name.contains(tok) -> {
-                        score += (110 - idx * 4).coerceAtLeast(45)
-                        if (reason == null) reason = ch.category.ifBlank { tok.uppercase() }
-                    }
-                    cat.contains(tok) -> {
-                        score += (90 - idx * 4).coerceAtLeast(35)
-                        if (reason == null) reason = ch.category.ifBlank { tok.uppercase() }
-                    }
-                }
-            }
-            leagueTokens.forEachIndexed { idx, tok ->
-                val inCat = cat.contains(tok)
-                val inName = name.contains(tok)
-                if (inCat || inName) {
-                    val base = if (idx == 0 && inCat) 85 else if (inCat) 60 else 45
-                    score += (base - idx * 3).coerceAtLeast(15)
-                    if (reason == null) reason = ch.category.ifBlank { tok.uppercase() }
-                }
-            }
-            if (cat.contains("24 7") || cat.contains("replay") || cat.contains("radio") || cat.contains("movie")) {
-                score -= 35
-            }
-            if (score > 0) ChannelMatch(ch, score, reason ?: ch.category.ifBlank { "Sports" }) else null
-        }.sortedByDescending { it.score }.take(limit)
-    }
-
-    fun getDayBounds(dayOffset: Int): Pair<Long, Long> = GuideData.getDayBounds(dayOffset)
-
-    fun getProgramsForChannel(item: MediaItemModel, start: Long, end: Long): List<GuideProgram> {
-        val main = GuideData.getPrograms(item, start, end, epgMap)
-        if (main.isNotEmpty()) return main
-        for (map in backupEpgMaps) {
-            val progs = GuideData.getPrograms(item, start, end, map)
-            if (progs.isNotEmpty()) return progs
-        }
-        return emptyList()
-    }
-
-    fun getNowAndNext(channelId: String, category: String = "", channelName: String = ""): Pair<String, String> {
-        val primary = GuideData.getNowAndNext(channelId, category, channelName, epgMap)
-        if (primary.first.isNotBlank() && primary.first != "No information") return primary
-        for (map in backupEpgMaps) {
-            val backup = GuideData.getNowAndNext(channelId, category, channelName, map)
-            if (backup.first.isNotBlank() && backup.first != "No information") return backup
-        }
-        return primary
+        return 0L
     }
 }
