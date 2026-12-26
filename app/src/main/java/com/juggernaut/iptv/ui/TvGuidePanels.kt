@@ -24,50 +24,102 @@ object TvGuidePanels {
     ): View {
         val col = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B0F14"))
-            setPadding(12, 16, 12, 16)
+            setBackgroundColor(Color.parseColor("#111418"))
+            setPadding(if (collapsed) 8 else 16, 16, if (collapsed) 8 else 16, 16)
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                if (collapsed) dp(act, 72) else dp(act, 220),
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
 
+        // Juggernaut Media Center header (replaces tivimate logo)
+        val brand = TextView(act).apply {
+            text = if (collapsed) "JMC" else "Juggernaut\nMedia Center"
+            textSize = if (collapsed) 13f else 18f
+            setTextColor(Color.parseColor("#22D3EE"))
+            setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD))
+            letterSpacing = 0.04f
+            setPadding(8, 8, 8, if (collapsed) 28 else 40)
+            maxLines = 2
+        }
+        col.addView(brand)
+
         val items = listOf(
-            "TV" to "TV",
-            "MOVIES" to "🎬",
-            "SHOWS" to "📺",
-            "SEARCH" to "🔍",
-            "RECORDINGS" to "⏺",
-            "SETTINGS" to "⚙"
+            "SEARCH" to "🔍  Search",
+            "TV" to "📺  TV",
+            "SPORTS" to "🏆  Sports",
+            "MOVIES" to "🎬  Movies",
+            "SHOWS" to "📼  Shows",
+            "RECORDINGS" to "⏺  Recordings",
+            "MY_LIST" to "🔖  My list"
         )
 
         items.forEach { (key, label) ->
             val isSelected = key == selectedMenu
             val tv = TextView(act).apply {
-                text = label
-                textSize = if (collapsed) 18f else 16f
-                gravity = Gravity.CENTER
-                setTextColor(if (isSelected) Color.parseColor("#60A5FA") else Color.parseColor("#94A3B8"))
+                text = if (collapsed) label.substringBefore(" ") else label
+                textSize = 16f
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(if (isSelected) Color.BLACK else Color.WHITE)
                 setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
                 setPadding(16, 20, 16, 20)
                 isFocusable = true
                 isFocusableInTouchMode = true
                 background = GradientDrawable().apply {
-                    cornerRadius = 12f
-                    setColor(if (isSelected) Color.parseColor("#1E293B") else Color.TRANSPARENT)
+                    cornerRadius = dp(act, 10).toFloat()
+                    setColor(if (isSelected) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
                 }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(act, 4) }
             }
             tv.setOnClickListener { onSelect(key) }
             tv.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
                     onFocusIn()
-                    tv.setBackgroundColor(Color.parseColor("#334155"))
+                    tv.setBackgroundColor(
+                        if (isSelected) Color.parseColor("#E5E7EB") else Color.parseColor("#2A313A")
+                    )
                 } else {
-                    tv.setBackgroundColor(if (isSelected) Color.parseColor("#1E293B") else Color.TRANSPARENT)
+                    tv.setBackgroundColor(
+                        if (isSelected) Color.parseColor("#E5E7EB") else Color.TRANSPARENT
+                    )
                 }
             }
             col.addView(tv)
         }
+
+        // Spacer to push Settings to bottom
+        col.addView(View(act).apply {
+            layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
+        })
+
+        // Settings at bottom
+        val isSettings = selectedMenu == "SETTINGS"
+        val settings = TextView(act).apply {
+            text = if (collapsed) "⚙" else "⚙  Settings"
+            textSize = 16f
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(if (isSettings) Color.BLACK else Color.parseColor("#CBD5E1"))
+            setPadding(16, 20, 16, 20)
+            isFocusable = true
+            isFocusableInTouchMode = true
+            background = GradientDrawable().apply {
+                cornerRadius = dp(act, 10).toFloat()
+                setColor(if (isSettings) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
+            }
+        }
+        settings.setOnClickListener { onSelect("SETTINGS") }
+        settings.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus) {
+                onFocusIn()
+                settings.setBackgroundColor(Color.parseColor("#2A313A"))
+            } else {
+                settings.setBackgroundColor(if (isSettings) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
+            }
+        }
+        col.addView(settings)
 
         return col
     }
@@ -90,106 +142,99 @@ object TvGuidePanels {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             isVerticalScrollBarEnabled = false
+            setBackgroundColor(Color.parseColor("#161B22"))
         }
 
         val col = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(16, 16, 16, 16)
-            setBackgroundColor(Color.parseColor("#0B0F14"))
         }
 
-        val allHeader = TextView(act).apply {
-            text = "All playlists"
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            setTypeface(null, Typeface.BOLD)
-            setPadding(8, 12, 8, 12)
-        }
-        col.addView(allHeader)
-
+        // In TiviMate the group list has no "All playlists" header when a single playlist is active
         portals.forEach { portal ->
             val isExpanded = expandedPortalIds.contains(portal.id)
             val isActive = portal.id == activePortalId
 
-            val row = LinearLayout(act).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(8, 12, 8, 12)
-                isFocusable = true
-                isFocusableInTouchMode = true
-                background = GradientDrawable().apply {
-                    cornerRadius = 12f
-                    setColor(if (isActive) Color.parseColor("#1E293B") else Color.parseColor("#11161D"))
+            if (portals.size > 1) {
+                val row = LinearLayout(act).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(8, 12, 8, 12)
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(act, 10).toFloat()
+                        setColor(if (isActive) Color.parseColor("#1E293B") else Color.TRANSPARENT)
+                    }
                 }
-            }
 
-            val nameTv = TextView(act).apply {
-                text = portal.name
-                textSize = 15f
-                setTextColor(if (isActive) Color.parseColor("#60A5FA") else Color.WHITE)
-                setTypeface(null, Typeface.BOLD)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            }
-
-            val arrowTv = TextView(act).apply {
-                text = if (isExpanded) "⌃" else "⌄"
-                textSize = 18f
-                setTextColor(Color.parseColor("#94A3B8"))
-                setPadding(16, 0, 8, 0)
-            }
-
-            row.addView(nameTv)
-            row.addView(arrowTv)
-
-            row.setOnClickListener {
-                onPortalClick(portal)
-            }
-
-            row.setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus) {
-                    onFocusIn()
-                    row.setBackgroundColor(Color.parseColor("#334155"))
-                } else {
-                    row.setBackgroundColor(if (isActive) Color.parseColor("#1E293B") else Color.parseColor("#11161D"))
+                val nameTv = TextView(act).apply {
+                    text = portal.name
+                    textSize = 15f
+                    setTextColor(if (isActive) Color.parseColor("#60A5FA") else Color.WHITE)
+                    setTypeface(null, Typeface.BOLD)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                 }
+                val arrowTv = TextView(act).apply {
+                    text = if (isExpanded) "⌃" else "⌄"
+                    textSize = 18f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setPadding(16, 0, 8, 0)
+                }
+
+                row.addView(nameTv)
+                row.addView(arrowTv)
+                row.setOnClickListener { onPortalClick(portal) }
+                row.setOnFocusChangeListener { _, hasFocus ->
+                    if (hasFocus) {
+                        onFocusIn()
+                        row.setBackgroundColor(Color.parseColor("#2A313A"))
+                    } else {
+                        row.setBackgroundColor(if (isActive) Color.parseColor("#1E293B") else Color.TRANSPARENT)
+                    }
+                }
+                col.addView(row)
             }
 
-            col.addView(row)
-
-            if (isExpanded) {
+            if (portals.size == 1 || isExpanded) {
                 val groups = groupsByPortalId[portal.id].orEmpty()
                 groups.forEach { group ->
                     val isSelectedGroup = group == selectedGroup && isActive
                     val gRow = TextView(act).apply {
                         text = group
-                        textSize = 14f
-                        setTextColor(if (isSelectedGroup) Color.parseColor("#60A5FA") else Color.parseColor("#CBD5E1"))
-                        setPadding(32, 10, 16, 10)
+                        textSize = 15f
+                        gravity = Gravity.CENTER_VERTICAL
+                        setTextColor(if (isSelectedGroup) Color.WHITE else Color.parseColor("#D1D5DB"))
+                        setTypeface(null, if (isSelectedGroup) Typeface.BOLD else Typeface.NORMAL)
+                        setPadding(16, 14, 16, 14)
                         isFocusable = true
                         isFocusableInTouchMode = true
                         background = GradientDrawable().apply {
-                            cornerRadius = 8f
-                            setColor(Color.parseColor("#0F172A"))
+                            cornerRadius = dp(act, 10).toFloat()
+                            setColor(if (isSelectedGroup) Color.parseColor("#2B323B") else Color.TRANSPARENT)
                         }
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = dp(act, 2) }
                     }
-
-                    gRow.setOnClickListener {
-                        onGroupClick(portal, group)
-                    }
-
+                    gRow.setOnClickListener { onGroupClick(portal, group) }
                     gRow.setOnFocusChangeListener { _, hasFocus ->
                         if (hasFocus) {
                             onFocusIn()
-                            gRow.setBackgroundColor(Color.parseColor("#334155"))
+                            gRow.setBackgroundColor(Color.parseColor("#3A414B"))
                             gRow.setTextColor(Color.WHITE)
                         } else {
-                            gRow.setBackgroundColor(Color.parseColor("#0F172A"))
-                            gRow.setTextColor(if (isSelectedGroup) Color.parseColor("#60A5FA") else Color.parseColor("#CBD5E1"))
+                            gRow.setBackgroundColor(
+                                if (isSelectedGroup) Color.parseColor("#2B323B") else Color.TRANSPARENT
+                            )
+                            gRow.setTextColor(
+                                if (isSelectedGroup) Color.WHITE else Color.parseColor("#D1D5DB")
+                            )
                         }
                     }
-
                     col.addView(gRow)
                 }
             }
@@ -198,4 +243,6 @@ object TvGuidePanels {
         scroll.addView(col)
         return scroll
     }
+
+    private fun dp(act: Context, v: Int): Int = (v * act.resources.displayMetrics.density).toInt()
 }
