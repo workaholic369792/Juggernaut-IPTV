@@ -32,7 +32,6 @@ object TvGuidePanels {
             )
         }
 
-        // Brand: "Juggernaut Media Center" when expanded, small "JMC" when collapsed
         val brand = TextView(act).apply {
             text = if (collapsed) "JMC" else "Juggernaut\nMedia Center"
             textSize = if (collapsed) 12f else 18f
@@ -97,7 +96,6 @@ object TvGuidePanels {
             col.addView(tv)
         }
 
-        // Push Settings to bottom
         col.addView(View(act).apply {
             layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
         })
