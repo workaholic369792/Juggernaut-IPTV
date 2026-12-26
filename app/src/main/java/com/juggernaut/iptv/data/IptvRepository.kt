@@ -41,7 +41,12 @@ object IptvRepository {
     var detectedEpgUrl: String = ""
     var epgStatusText: String = "Built-in guide active"
 
+    // Increments each time EPG data changes; TvGuideActivity watches this to rebuild
+    @Volatile
+    var epgVersion: Int = 0
+
     private var activeConfig: PortalConfig? = null
+    @Volatile
     private var epgLoading = false
 
     fun clearAll() {
@@ -94,7 +99,7 @@ object IptvRepository {
 
             applyGroupFilter(emptySet())
 
-            // Launch ALL EPG loading in background — playlist returns immediately
+            // Playlist returns immediately; EPG loads in background
             startEpgLoadInBackground(config)
 
             Result.success(true)
@@ -104,14 +109,14 @@ object IptvRepository {
     }
 
     fun startEpgLoadInBackground(config: PortalConfig? = activeConfig) {
-    val cfg = config ?: return
-    if (epgLoading) return
+        val cfg = config ?: return
+        if (epgLoading) return
         epgLoading = true
-        epgStatusText = "Loading EPG..."
+        epgStatusText = "Loading playlist EPG..."
         backupScope.launch {
+            // 1) Playlist's own EPG — fast path
             try {
-                // Primary EPG from playlist
-                val epgUrl = PlaylistFetcher.resolveEpgUrl(config, detectedEpgUrl)
+                val epgUrl = PlaylistFetcher.resolveEpgUrl(cfg, detectedEpgUrl)
                 if (epgUrl.isNotBlank()) {
                     val result: Pair<Map<String, EpgList>?, String>? = runCatching {
                         PlaylistFetcher.loadEpg(epgUrl)
@@ -120,18 +125,21 @@ object IptvRepository {
                     if (res != null) {
                         epgMap = res
                         epgStatusText = result.second
+                        epgVersion++          // Guide rebuilds now with primary EPG
                     }
                 }
+            } catch (_: Throwable) { }
 
-                // Backup EPGs in parallel
-                val backups = loadBackupEpgsParallel()
-                backupEpgMaps = backups
-                if (backups.isNotEmpty()) {
-                    epgStatusText = "Backup EPG active (${backups.size}/${BACKUP_EPG_URLS.size})"
-                }
-            } catch (_: Throwable) {
-                epgStatusText = "EPG load failed"
-            } finally {
+            // 2) Backup EPGs in parallel — fill in what the playlist EPG missed
+            backupScope.launch {
+                try {
+                    val backups = loadBackupEpgsParallel()
+                    backupEpgMaps = backups
+                    if (backups.isNotEmpty()) {
+                        epgStatusText = "Backup EPG active (${backups.size}/${BACKUP_EPG_URLS.size})"
+                    }
+                } catch (_: Throwable) { }
+                epgVersion++              // Guide rebuilds again with backup data
                 epgLoading = false
             }
         }
@@ -145,6 +153,7 @@ object IptvRepository {
         }
         epgMap = emptyMap()
         backupEpgMaps = emptyList()
+        epgVersion++
         epgLoading = false
         startEpgLoadInBackground(config)
     }
@@ -164,8 +173,7 @@ object IptvRepository {
 
     suspend fun reloadEpgOnly(config: PortalConfig): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         forceRefreshEpg()
-        val ok = true
-        ok to epgStatusText
+        true to epgStatusText
     }
 
     fun getAllLiveGroups(): List<String> =
