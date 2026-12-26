@@ -9,7 +9,6 @@ import com.juggernaut.iptv.model.MediaItemModel
 import com.juggernaut.iptv.model.PortalConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import org.json.JSONArray
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
@@ -17,7 +16,6 @@ import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.Reader
-import java.nio.CharBuffer
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -194,7 +192,7 @@ internal object PlaylistFetcher {
         return if (e == -1) "" else line.substring(vs, e)
     }
 
-    private fun openStream(url: String, response: Response): InputStream {
+    private fun openStream(url: String, response: okhttp3.Response): InputStream {
         val raw = response.body?.byteStream() ?: return "".byteInputStream()
         val enc = response.header("Content-Encoding")?.lowercase()
         val isGzip = url.endsWith(".gz", true) || enc == "gzip"
@@ -318,13 +316,5 @@ private class SanitizingReader(private val delegate: Reader) : Reader() {
         }
         return n
     }
-
-    override fun read(cb: CharBuffer): Int {
-        val arr = CharArray(cb.remaining())
-        val n = read(arr, 0, arr.size)
-        if (n > 0) cb.put(arr, 0, n)
-        return n
-    }
-
     override fun close() = delegate.close()
 }
