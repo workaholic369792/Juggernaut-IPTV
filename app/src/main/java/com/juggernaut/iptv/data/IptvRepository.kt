@@ -4,7 +4,13 @@ import com.juggernaut.iptv.model.ContentType
 import com.juggernaut.iptv.model.EpgProgram
 import com.juggernaut.iptv.model.MediaItemModel
 import com.juggernaut.iptv.model.PortalConfig
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 object IptvRepository {
@@ -20,6 +26,8 @@ object IptvRepository {
         "https://www.open-epg.com/files/unitedkingdom.xml.gz",
         "https://www.open-epg.com/files/canada.xml.gz"
     )
+
+    private val backupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     var rawLive: List<MediaItemModel> = emptyList()
     var rawVod: List<MediaItemModel> = emptyList()
@@ -88,7 +96,7 @@ object IptvRepository {
                 }
             }
 
-            loadBackupEpgs()
+            backupScope.launch { loadBackupEpgs() }
 
             applyGroupFilter(emptySet())
             Result.success(true)
@@ -97,18 +105,19 @@ object IptvRepository {
         }
     }
 
-    private suspend fun loadBackupEpgs() {
-        val loaded = mutableListOf<Map<String, EpgList>>()
-        for (url in BACKUP_EPG_URLS) {
-            val result: Pair<Map<String, EpgList>?, String>? = runCatching {
-                PlaylistFetcher.loadEpg(url)
-            }.getOrNull()
-            val res = result?.first
-            if (res != null && res.isNotEmpty()) loaded.add(res)
-        }
-        backupEpgMaps = loaded
-        if (loaded.isNotEmpty()) {
-            epgStatusText = "Backup EPG active (${loaded.size}/${BACKUP_EPG_URLS.size})"
+    private suspend fun loadBackupEpgs() = coroutineScope {
+        val results = BACKUP_EPG_URLS.map { url ->
+            async(Dispatchers.IO) {
+                val result: Pair<Map<String, EpgList>?, String>? = runCatching {
+                    PlaylistFetcher.loadEpg(url)
+                }.getOrNull()
+                result?.first
+            }
+        }.awaitAll().filterNotNull().filter { it.isNotEmpty() }
+
+        backupEpgMaps = results
+        if (results.isNotEmpty()) {
+            epgStatusText = "Backup EPG active (${results.size}/${BACKUP_EPG_URLS.size})"
         }
     }
 
