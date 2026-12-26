@@ -25,89 +25,95 @@ object TvGuidePanels {
         val col = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#111418"))
-            setPadding(if (collapsed) 8 else 16, 16, if (collapsed) 8 else 16, 16)
+            setPadding(if (collapsed) 6 else 16, 16, if (collapsed) 6 else 16, 16)
             layoutParams = LinearLayout.LayoutParams(
-                if (collapsed) dp(act, 72) else dp(act, 220),
+                if (collapsed) dp(act, 64) else dp(act, 220),
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
 
-        // Juggernaut Media Center header (replaces tivimate logo)
+        // Brand: "Juggernaut Media Center" when expanded, small "JMC" when collapsed
         val brand = TextView(act).apply {
             text = if (collapsed) "JMC" else "Juggernaut\nMedia Center"
-            textSize = if (collapsed) 13f else 18f
+            textSize = if (collapsed) 12f else 18f
             setTextColor(Color.parseColor("#22D3EE"))
             setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD))
             letterSpacing = 0.04f
-            setPadding(8, 8, 8, if (collapsed) 28 else 40)
+            gravity = if (collapsed) Gravity.CENTER else Gravity.START
+            setPadding(4, 8, 4, if (collapsed) 28 else 40)
             maxLines = 2
         }
         col.addView(brand)
 
         val items = listOf(
-            "SEARCH" to "🔍  Search",
-            "TV" to "📺  TV",
-            "SPORTS" to "🏆  Sports",
-            "MOVIES" to "🎬  Movies",
-            "SHOWS" to "📼  Shows",
-            "RECORDINGS" to "⏺  Recordings",
-            "MY_LIST" to "🔖  My list"
+            "SEARCH" to "🔍|Search",
+            "TV" to "📺|TV",
+            "SPORTS" to "🏆|Sports",
+            "MOVIES" to "🎬|Movies",
+            "SHOWS" to "📼|Shows",
+            "RECORDINGS" to "⏺|Recordings",
+            "MY_LIST" to "🔖|My list"
         )
 
-        items.forEach { (key, label) ->
+        items.forEach { (key, raw) ->
+            val icon = raw.substringBefore("|")
+            val label = raw.substringAfter("|")
             val isSelected = key == selectedMenu
+
             val tv = TextView(act).apply {
-                text = if (collapsed) label.substringBefore(" ") else label
-                textSize = 16f
-                gravity = Gravity.CENTER_VERTICAL
-                setTextColor(if (isSelected) Color.BLACK else Color.WHITE)
+                text = if (collapsed) icon else "$icon  $label"
+                textSize = if (collapsed) 18f else 16f
+                gravity = if (collapsed) Gravity.CENTER else Gravity.CENTER_VERTICAL
+                setTextColor(if (isSelected && !collapsed) Color.BLACK else Color.WHITE)
                 setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
-                setPadding(16, 20, 16, 20)
+                setPadding(if (collapsed) 4 else 16, 18, if (collapsed) 4 else 16, 18)
                 isFocusable = true
                 isFocusableInTouchMode = true
                 background = GradientDrawable().apply {
                     cornerRadius = dp(act, 10).toFloat()
-                    setColor(if (isSelected) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
+                    setColor(if (isSelected && !collapsed) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(act, 4) }
             }
+
             tv.setOnClickListener { onSelect(key) }
             tv.setOnFocusChangeListener { _, hasFocus ->
                 if (hasFocus) {
                     onFocusIn()
                     tv.setBackgroundColor(
-                        if (isSelected) Color.parseColor("#E5E7EB") else Color.parseColor("#2A313A")
+                        if (isSelected && !collapsed) Color.parseColor("#E5E7EB")
+                        else Color.parseColor("#2A313A")
                     )
                 } else {
                     tv.setBackgroundColor(
-                        if (isSelected) Color.parseColor("#E5E7EB") else Color.TRANSPARENT
+                        if (isSelected && !collapsed) Color.parseColor("#E5E7EB")
+                        else Color.TRANSPARENT
                     )
                 }
             }
             col.addView(tv)
         }
 
-        // Spacer to push Settings to bottom
+        // Push Settings to bottom
         col.addView(View(act).apply {
             layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
         })
 
-        // Settings at bottom
         val isSettings = selectedMenu == "SETTINGS"
         val settings = TextView(act).apply {
             text = if (collapsed) "⚙" else "⚙  Settings"
-            textSize = 16f
-            gravity = Gravity.CENTER_VERTICAL
-            setTextColor(if (isSettings) Color.BLACK else Color.parseColor("#CBD5E1"))
-            setPadding(16, 20, 16, 20)
+            textSize = if (collapsed) 18f else 16f
+            gravity = if (collapsed) Gravity.CENTER else Gravity.CENTER_VERTICAL
+            setTextColor(if (isSettings && !collapsed) Color.BLACK else Color.parseColor("#CBD5E1"))
+            setPadding(if (collapsed) 4 else 16, 18, if (collapsed) 4 else 16, 18)
             isFocusable = true
             isFocusableInTouchMode = true
             background = GradientDrawable().apply {
                 cornerRadius = dp(act, 10).toFloat()
-                setColor(if (isSettings) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
+                setColor(if (isSettings && !collapsed) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
             }
         }
         settings.setOnClickListener { onSelect("SETTINGS") }
@@ -116,7 +122,9 @@ object TvGuidePanels {
                 onFocusIn()
                 settings.setBackgroundColor(Color.parseColor("#2A313A"))
             } else {
-                settings.setBackgroundColor(if (isSettings) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
+                settings.setBackgroundColor(
+                    if (isSettings && !collapsed) Color.parseColor("#E5E7EB") else Color.TRANSPARENT
+                )
             }
         }
         col.addView(settings)
@@ -148,9 +156,9 @@ object TvGuidePanels {
         val col = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(16, 16, 16, 16)
+            layoutParams = LinearLayout.LayoutParams(dp(act, 240), ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
-        // In TiviMate the group list has no "All playlists" header when a single playlist is active
         portals.forEach { portal ->
             val isExpanded = expandedPortalIds.contains(portal.id)
             val isActive = portal.id == activePortalId
@@ -167,7 +175,6 @@ object TvGuidePanels {
                         setColor(if (isActive) Color.parseColor("#1E293B") else Color.TRANSPARENT)
                     }
                 }
-
                 val nameTv = TextView(act).apply {
                     text = portal.name
                     textSize = 15f
@@ -183,7 +190,6 @@ object TvGuidePanels {
                     setTextColor(Color.parseColor("#94A3B8"))
                     setPadding(16, 0, 8, 0)
                 }
-
                 row.addView(nameTv)
                 row.addView(arrowTv)
                 row.setOnClickListener { onPortalClick(portal) }
