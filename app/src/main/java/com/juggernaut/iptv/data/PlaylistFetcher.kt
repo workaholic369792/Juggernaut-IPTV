@@ -15,7 +15,6 @@ import org.xmlpull.v1.XmlPullParserFactory
 import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
-import java.io.Reader
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -300,21 +299,4 @@ internal object PlaylistFetcher {
         }
         return 0L
     }
-}
-
-private class SanitizingReader(private val delegate: Reader) : Reader() {
-    override fun read(cbuf: CharArray, off: Int, len: Int): Int {
-        val n = delegate.read(cbuf, off, len)
-        if (n <= 0) return n
-        for (i in off until off + n) {
-            val c = cbuf[i]
-            if (c == '\u0000' || c == '\u000B' || c == '\u000C' ||
-                (c < ' ' && c != '\n' && c != '\r' && c != '\t')
-            ) {
-                cbuf[i] = ' '
-            }
-        }
-        return n
-    }
-    override fun close() = delegate.close()
 }
