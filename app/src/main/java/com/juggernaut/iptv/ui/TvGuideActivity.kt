@@ -1,252 +1,400 @@
 package com.juggernaut.iptv.ui
 
-import android.content.Context
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import android.widget.*
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.MediaItem
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
+import com.juggernaut.iptv.model.ContentType
+import com.juggernaut.iptv.model.MediaItemModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.text.SimpleDateFormat
+import java.util.*
+import java.util.concurrent.TimeUnit
 
-object TvGuidePanels {
+class TvGuideActivity : AppCompatActivity() {
 
-    fun buildMenuRail(
-        act: Context,
-        collapsed: Boolean,
-        selectedMenu: String,
-        onSelect: (String) -> Unit,
-        onFocusIn: () -> Unit
-    ): View {
-        val col = LinearLayout(act).apply {
+    private lateinit var prefs: PrefsManager
+    private val dpMin = 3.2f
+    private val leftW = 210
+    private val rowH = 54
+    private val rulerH = 36
+
+    private var stage = 0
+    private var selectedMenu = "TV"
+    private var selectedGroup = "All channels"
+    private var channels: List<MediaItemModel> = emptyList()
+    private var limit = 60
+    private var filteredCount = 0
+    private var syncing = false
+    private var loadingMore = false
+    private var launchedFullPlayer = false
+    private val expandedPortalIds = mutableSetOf<String>()
+
+    private var timelineStartMs: Long = 0L
+    private val timelineHours = 24
+
+    private lateinit var rootRow: LinearLayout
+    private lateinit var menuContainer: FrameLayout
+    private lateinit var groupsContainer: FrameLayout
+    private lateinit var llLeft: LinearLayout
+    private lateinit var llRight: LinearLayout
+    private lateinit var svLeft: ScrollView
+    private lateinit var svRight: ScrollView
+    private lateinit var hScroll: HorizontalScrollView
+    private lateinit var nowLine: View
+    private lateinit var nowDot: View
+    private lateinit var rulerClock: TextView
+
+    private lateinit var previewBox: LinearLayout
+    private lateinit var previewView: PlayerView
+    private lateinit var tvInfoTitle: TextView
+    private lateinit var tvInfoMeta: TextView
+    private lateinit var pbProgress: ProgressBar
+    private lateinit var tvRemaining: TextView
+    private lateinit var tvSourceGroup: TextView
+
+    private var player: ExoPlayer? = null
+    private var inlineItem: MediaItemModel? = null
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
+    private val timeFmt by lazy { SimpleDateFormat("h:mm a", Locale.US) }
+    private val rulerFmt by lazy { SimpleDateFormat("EEE, MMM d, h:mm a", Locale.US) }
+
+    private val timeTicker = object : Runnable {
+        override fun run() {
+            updateNow()
+            scrollNow()
+            hScroll.postDelayed(this, 60_000)
+        }
+    }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        prefs = PrefsManager(this)
+        expandedPortalIds.clear()
+        prefs.getActivePortalId()?.let { expandedPortalIds.add(it) }
+        channels = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+        timelineStartMs = System.currentTimeMillis() - 4 * 3600_000L
+
+        rootRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#0B0F14"))
+        }
+        menuContainer = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(-2, -1) }
+        groupsContainer = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(-2, -1) }
+        rootRow.addView(menuContainer)
+        rootRow.addView(groupsContainer)
+
+        val main = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#111418"))
-            setPadding(if (collapsed) 8 else 16, 16, if (collapsed) 8 else 16, 16)
-            layoutParams = LinearLayout.LayoutParams(
-                if (collapsed) dp(act, 72) else dp(act, 220),
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
+            layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+            setPadding(dp(10), dp(8), dp(10), dp(6))
+        }
+        main.addView(buildInspector())
+        main.addView(buildGrid())
+        rootRow.addView(main)
+        setContentView(rootRow)
+
+        setStage(0, false)
+        scrollNow()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    stage == 2 -> setStage(1, true)
+                    stage == 1 -> setStage(0, true)
+                    else -> finish()
+                }
+            }
+        })
+    }
+
+    private fun setStage(newStage: Int, requestFocus: Boolean) {
+        stage = newStage.coerceIn(0, 2)
+        val collapsed = stage > 0
+        val showPanels = stage < 2
+
+        menuContainer.visibility = if (showPanels) View.VISIBLE else View.GONE
+        groupsContainer.visibility = if (showPanels) View.VISIBLE else View.GONE
+
+        menuContainer.removeAllViews()
+        if (showPanels) {
+            menuContainer.addView(TvGuidePanels.buildMenuRail(
+                this, collapsed, selectedMenu,
+                onSelect = { key ->
+                    selectedMenu = key
+                    when (key) {
+                        "TV" -> { setStage(1, true); rebuild(true) }
+                        "SPORTS" -> startActivity(Intent(this, SportsActivity::class.java))
+                        "MOVIES" -> startActivity(Intent(this, BrowserActivity::class.java).putExtra("CONTENT_TYPE", ContentType.VOD.name))
+                        "SHOWS" -> startActivity(Intent(this, BrowserActivity::class.java).putExtra("CONTENT_TYPE", ContentType.SERIES.name))
+                        "RECORDINGS" -> startActivity(Intent(this, RecordingsActivity::class.java))
+                        "MY_LIST" -> setStage(1, true)
+                        "SEARCH" -> setStage(1, true)
+                        "SETTINGS" -> startActivity(Intent(this, PortalManagerActivity::class.java))
+                        else -> setStage(1, true)
+                    }
+                },
+                onFocusIn = { if (stage == 2) setStage(1, false) }
+            ))
         }
 
-        // Juggernaut Media Center header (replaces tivimate logo)
-        val brand = TextView(act).apply {
-            text = if (collapsed) "JMC" else "Juggernaut\nMedia Center"
-            textSize = if (collapsed) 13f else 18f
-            setTextColor(Color.parseColor("#22D3EE"))
-            setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD))
-            letterSpacing = 0.04f
-            setPadding(8, 8, 8, if (collapsed) 28 else 40)
-            maxLines = 2
+        if (showPanels) {
+            rebuildGroupsPanel()
+        } else {
+            groupsContainer.removeAllViews()
         }
-        col.addView(brand)
 
-        val items = listOf(
-            "SEARCH" to "🔍  Search",
-            "TV" to "📺  TV",
-            "SPORTS" to "🏆  Sports",
-            "MOVIES" to "🎬  Movies",
-            "SHOWS" to "📼  Shows",
-            "RECORDINGS" to "⏺  Recordings",
-            "MY_LIST" to "🔖  My list"
+        if (requestFocus) {
+            if (stage == 1) groupsContainer.post { groupsContainer.getChildAt(0)?.requestFocus() }
+            else if (stage == 2) llRight.post { llRight.getChildAt(0)?.requestFocus() }
+        }
+    }
+
+    private fun buildGroupsForPortal(portal: PrefsManager.SavedPortal): List<String> {
+        val isActive = portal.id == prefs.getActivePortalId()
+        val selected = prefs.getSelectedGroups(ContentType.LIVE.name)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+        val loaded = if (isActive) {
+            channels.map { it.category.ifBlank { "General" }.trim() }.distinct()
+        } else {
+            emptyList()
+        }
+
+        val merged = if (selected.isNotEmpty()) selected else loaded.sorted()
+        return buildList {
+            add("Favorites")
+            add("All channels")
+            addAll(merged.filterNot {
+                it.equals("Favorites", ignoreCase = true) || it.equals("All channels", ignoreCase = true)
+            })
+        }
+    }
+
+    private fun rebuildGroupsPanel() {
+        val portals = prefs.getSavedPortals()
+        val activeId = prefs.getActivePortalId()
+        val groupsMap = portals.associate { it.id to buildGroupsForPortal(it) }
+
+        val newPanel = TvGuidePanels.buildGroupsPanel(
+            act = this,
+            portals = portals,
+            expandedPortalIds = expandedPortalIds,
+            activePortalId = activeId,
+            groupsByPortalId = groupsMap,
+            selectedGroup = selectedGroup,
+            onPortalClick = { portal ->
+                if (expandedPortalIds.contains(portal.id)) {
+                    expandedPortalIds.remove(portal.id)
+                } else {
+                    expandedPortalIds.add(portal.id)
+                }
+                rebuildGroupsPanel()
+            },
+            onGroupClick = { portal, group ->
+                selectedGroup = group
+                limit = 60
+                clearPreview()
+                if (portal.id != activeId) {
+                    loadPortal(portal) {
+                        refreshChannels()
+                        setStage(2, true)
+                        rebuildGroupsPanel()
+                    }
+                } else {
+                    refreshChannels()
+                    setStage(2, true)
+                    rebuildGroupsPanel()
+                }
+            },
+            onFocusIn = { if (stage == 0 && selectedMenu == "TV") setStage(1, false) },
+            onEditGroups = { portal ->
+                prefs.setActivePortalId(portal.id)
+                prefs.savePortal(portal.toConfig())
+                startActivity(Intent(this, GroupPickerActivity::class.java)
+                    .putExtra("RETURN_TO_CALLER", true))
+            }
         )
 
-        items.forEach { (key, label) ->
-            val isSelected = key == selectedMenu
-            val tv = TextView(act).apply {
-                text = if (collapsed) label.substringBefore(" ") else label
-                textSize = 16f
-                gravity = Gravity.CENTER_VERTICAL
-                setTextColor(if (isSelected) Color.BLACK else Color.WHITE)
-                setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
-                setPadding(16, 20, 16, 20)
-                isFocusable = true
-                isFocusableInTouchMode = true
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(act, 10).toFloat()
-                    setColor(if (isSelected) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(act, 4) }
-            }
-            tv.setOnClickListener { onSelect(key) }
-            tv.setOnFocusChangeListener { _, hasFocus ->
-                if (hasFocus) {
-                    onFocusIn()
-                    tv.setBackgroundColor(
-                        if (isSelected) Color.parseColor("#E5E7EB") else Color.parseColor("#2A313A")
-                    )
-                } else {
-                    tv.setBackgroundColor(
-                        if (isSelected) Color.parseColor("#E5E7EB") else Color.TRANSPARENT
-                    )
-                }
-            }
-            col.addView(tv)
-        }
+        groupsContainer.removeAllViews()
+        groupsContainer.addView(newPanel)
+        if (stage == 1) newPanel.post { newPanel.requestFocus() }
+    }
 
-        // Spacer to push Settings to bottom
-        col.addView(View(act).apply {
-            layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
-        })
-
-        // Settings at bottom
-        val isSettings = selectedMenu == "SETTINGS"
-        val settings = TextView(act).apply {
-            text = if (collapsed) "⚙" else "⚙  Settings"
-            textSize = 16f
-            gravity = Gravity.CENTER_VERTICAL
-            setTextColor(if (isSettings) Color.BLACK else Color.parseColor("#CBD5E1"))
-            setPadding(16, 20, 16, 20)
-            isFocusable = true
-            isFocusableInTouchMode = true
-            background = GradientDrawable().apply {
-                cornerRadius = dp(act, 10).toFloat()
-                setColor(if (isSettings) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
+    private fun refreshChannels() {
+        val all = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+        channels = when (selectedGroup) {
+            "All channels" -> all
+            "Favorites" -> {
+                val favs = prefs.getFavourites()
+                all.filter { favs.contains(it.streamUrl) }
             }
+            else -> all.filter { it.category.ifBlank { "General" } == selectedGroup }
         }
-        settings.setOnClickListener { onSelect("SETTINGS") }
-        settings.setOnFocusChangeListener { _, hasFocus ->
-            if (hasFocus) {
-                onFocusIn()
-                settings.setBackgroundColor(Color.parseColor("#2A313A"))
+        rebuild(true)
+        scrollNow()
+    }
+
+    private fun loadPortal(p: PrefsManager.SavedPortal, onDone: (() -> Unit)? = null) {
+        prefs.setActivePortalId(p.id)
+        prefs.savePortal(p.toConfig())
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                IptvRepository.clearAll()
+                IptvRepository.loadAllContent(p.toConfig())
+            }
+            if (res.isSuccess) {
+                val saved = prefs.getSelectedGroups(ContentType.LIVE.name)
+                if (saved.isNotEmpty()) IptvRepository.applyGroupFilter(saved)
+                channels = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+                selectedGroup = "All channels"
+                limit = 60
+                setStage(1, false)
+                refreshChannels()
+                onDone?.invoke()
             } else {
-                settings.setBackgroundColor(if (isSettings) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
+                Toast.makeText(this@TvGuideActivity, "Failed: ${res.exceptionOrNull()?.message}", Toast.LENGTH_SHORT).show()
             }
         }
-        col.addView(settings)
-
-        return col
     }
 
-    fun buildGroupsPanel(
-        act: Context,
-        portals: List<PrefsManager.SavedPortal>,
-        expandedPortalIds: Set<String>,
-        activePortalId: String?,
-        groupsByPortalId: Map<String, List<String>>,
-        selectedGroup: String,
-        onPortalClick: (PrefsManager.SavedPortal) -> Unit,
-        onGroupClick: (PrefsManager.SavedPortal, String) -> Unit,
-        onFocusIn: () -> Unit,
-        onEditGroups: (PrefsManager.SavedPortal) -> Unit
-    ): View {
-        val scroll = ScrollView(act).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            isVerticalScrollBarEnabled = false
-            setBackgroundColor(Color.parseColor("#161B22"))
-        }
+    private fun buildInspector() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(-1, dp(150)).apply { bottomMargin = dp(6) }
 
-        val col = LinearLayout(act).apply {
+        previewBox = LinearLayout(this@TvGuideActivity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 16, 16, 16)
-        }
-
-        // In TiviMate the group list has no "All playlists" header when a single playlist is active
-        portals.forEach { portal ->
-            val isExpanded = expandedPortalIds.contains(portal.id)
-            val isActive = portal.id == activePortalId
-
-            if (portals.size > 1) {
-                val row = LinearLayout(act).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(8, 12, 8, 12)
-                    isFocusable = true
-                    isFocusableInTouchMode = true
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(act, 10).toFloat()
-                        setColor(if (isActive) Color.parseColor("#1E293B") else Color.TRANSPARENT)
-                    }
-                }
-
-                val nameTv = TextView(act).apply {
-                    text = portal.name
-                    textSize = 15f
-                    setTextColor(if (isActive) Color.parseColor("#60A5FA") else Color.WHITE)
-                    setTypeface(null, Typeface.BOLD)
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                }
-                val arrowTv = TextView(act).apply {
-                    text = if (isExpanded) "⌃" else "⌄"
-                    textSize = 18f
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    setPadding(16, 0, 8, 0)
-                }
-
-                row.addView(nameTv)
-                row.addView(arrowTv)
-                row.setOnClickListener { onPortalClick(portal) }
-                row.setOnFocusChangeListener { _, hasFocus ->
-                    if (hasFocus) {
-                        onFocusIn()
-                        row.setBackgroundColor(Color.parseColor("#2A313A"))
-                    } else {
-                        row.setBackgroundColor(if (isActive) Color.parseColor("#1E293B") else Color.TRANSPARENT)
-                    }
-                }
-                col.addView(row)
+            layoutParams = LinearLayout.LayoutParams(dp(270), -1).apply { rightMargin = dp(14) }
+            background = GradientDrawable().apply {
+                setColor(Color.BLACK); setStroke(dp(1), Color.parseColor("#2A3340")); cornerRadius = dp(8).toFloat()
             }
-
-            if (portals.size == 1 || isExpanded) {
-                val groups = groupsByPortalId[portal.id].orEmpty()
-                groups.forEach { group ->
-                    val isSelectedGroup = group == selectedGroup && isActive
-                    val gRow = TextView(act).apply {
-                        text = group
-                        textSize = 15f
-                        gravity = Gravity.CENTER_VERTICAL
-                        setTextColor(if (isSelectedGroup) Color.WHITE else Color.parseColor("#D1D5DB"))
-                        setTypeface(null, if (isSelectedGroup) Typeface.BOLD else Typeface.NORMAL)
-                        setPadding(16, 14, 16, 14)
-                        isFocusable = true
-                        isFocusableInTouchMode = true
-                        background = GradientDrawable().apply {
-                            cornerRadius = dp(act, 10).toFloat()
-                            setColor(if (isSelectedGroup) Color.parseColor("#2B323B") else Color.TRANSPARENT)
-                        }
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply { bottomMargin = dp(act, 2) }
-                    }
-                    gRow.setOnClickListener { onGroupClick(portal, group) }
-                    gRow.setOnFocusChangeListener { _, hasFocus ->
-                        if (hasFocus) {
-                            onFocusIn()
-                            gRow.setBackgroundColor(Color.parseColor("#3A414B"))
-                            gRow.setTextColor(Color.WHITE)
-                        } else {
-                            gRow.setBackgroundColor(
-                                if (isSelectedGroup) Color.parseColor("#2B323B") else Color.TRANSPARENT
-                            )
-                            gRow.setTextColor(
-                                if (isSelectedGroup) Color.WHITE else Color.parseColor("#D1D5DB")
-                            )
-                        }
-                    }
-                    col.addView(gRow)
-                }
-            }
+            setOnClickListener { openFull(inlineItem) }
         }
+        previewView = PlayerView(this@TvGuideActivity).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -1); useController = false
+        }
+        previewBox.addView(previewView)
+        addView(previewBox)
 
-        scroll.addView(col)
-        return scroll
+        val col = LinearLayout(this@TvGuideActivity).apply {
+            orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+        }
+        tvInfoTitle = TextView(this@TvGuideActivity).apply {
+            text = "No information"; textSize = 20f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        col.addView(tvInfoTitle)
+
+        val metaRow = LinearLayout(this@TvGuideActivity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        tvInfoMeta = TextView(this@TvGuideActivity).apply { textSize = 13f; setTextColor(Color.parseColor("#CBD5E1")) }
+        pbProgress = ProgressBar(this@TvGuideActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progressTintList = ColorStateList.valueOf(Color.parseColor("#60A5FA"))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#253244"))
+            layoutParams = LinearLayout.LayoutParams(dp(80), dp(6)).apply { leftMargin = dp(10); rightMargin = dp(10) }
+        }
+        tvRemaining = TextView(this@TvGuideActivity).apply {
+            textSize = 13f; setTextColor(Color.parseColor("#94A3B8")); layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        tvSourceGroup = TextView(this@TvGuideActivity).apply {
+            textSize = 13f; setTextColor(Color.parseColor("#E2E8F0"))
+        }
+        metaRow.addView(tvInfoMeta); metaRow.addView(pbProgress); metaRow.addView(tvRemaining); metaRow.addView(tvSourceGroup)
+        col.addView(metaRow)
+        addView(col)
     }
 
-    private fun dp(act: Context, v: Int): Int = (v * act.resources.displayMetrics.density).toInt()
-}
-    private fun fillGuideGaps(
+    private fun buildGrid() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+
+        val lc = LinearLayout(this@TvGuideActivity).apply {
+            orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(dp(leftW), -1)
+        }
+        rulerClock = TextView(this@TvGuideActivity).apply {
+            textSize = 13f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#60A5FA"))
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, dp(8), 0)
+            setBackgroundColor(Color.parseColor("#11161D"))
+            layoutParams = LinearLayout.LayoutParams(dp(leftW), dp(rulerH))
+        }
+        lc.addView(rulerClock)
+        llLeft = LinearLayout(this@TvGuideActivity).apply { orientation = LinearLayout.VERTICAL }
+        svLeft = ScrollView(this@TvGuideActivity).apply {
+            isVerticalScrollBarEnabled = false; isFocusable = false; isFocusableInTouchMode = false
+            layoutParams = LinearLayout.LayoutParams(dp(leftW), 0, 1f); addView(llLeft)
+        }
+        lc.addView(svLeft)
+        addView(lc)
+
+        val rc = FrameLayout(this@TvGuideActivity).apply { layoutParams = LinearLayout.LayoutParams(0, -1, 1f) }
+        hScroll = HorizontalScrollView(this@TvGuideActivity).apply {
+            isHorizontalScrollBarEnabled = false; isFocusable = false
+        }
+        val totalW = dp((timelineHours * 60 * dpMin).toInt())
+        val tl = LinearLayout(this@TvGuideActivity).apply {
+            orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(totalW, -1)
+        }
+        tl.addView(TimeRulerView(this@TvGuideActivity, dpMin, timelineStartMs), LinearLayout.LayoutParams(totalW, dp(rulerH)))
+        llRight = LinearLayout(this@TvGuideActivity).apply {
+            orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(totalW, -2)
+        }
+        svRight = ScrollView(this@TvGuideActivity).apply {
+            isVerticalScrollBarEnabled = false; isFocusable = false; isFocusableInTouchMode = false
+            layoutParams = LinearLayout.LayoutParams(totalW, 0, 1f); addView(llRight)
+        }
+        tl.addView(svRight)
+        val holder = FrameLayout(this@TvGuideActivity).apply { layoutParams = FrameLayout.LayoutParams(totalW, -1) }
+        holder.addView(tl)
+        nowLine = View(this@TvGuideActivity).apply {
+            isClickable = false; isFocusable = false; setBackgroundColor(Color.parseColor("#93C5FD"))
+            layoutParams = FrameLayout.LayoutParams(dp(2), -1).apply { gravity = Gravity.TOP or Gravity.START }
+        }
+        nowDot = View(this@TvGuideActivity).apply {
+            isClickable = false; isFocusable = false
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#BFDBFE")) }
+            layoutParams = FrameLayout.LayoutParams(dp(10), dp(10)).apply {
+                gravity = Gravity.TOP or Gravity.START; topMargin = dp(rulerH - 5)
+            }
+        }
+        holder.addView(nowLine); holder.addView(nowDot); hScroll.addView(holder); rc.addView(hScroll); addView(rc)
+
+        svLeft.setOnScrollChangeListener { _, _, y, _, _ ->
+            if (!syncing) { syncing = true; svRight.scrollTo(svRight.scrollX, y); syncing = false }
+            maybeMore(y, svLeft)
+        }
+        svRight.setOnScrollChangeListener { _, _, y, _, _ ->
+            if (!syncing) { syncing = true; svLeft.scrollTo(svLeft.scrollX, y); syncing = false }
+            maybeMore(y, svRight)
+        }
+    }
+        private fun fillGuideGaps(
         channelId: String,
         progs: List<IptvRepository.GuideProgram>,
         dStart: Long,
