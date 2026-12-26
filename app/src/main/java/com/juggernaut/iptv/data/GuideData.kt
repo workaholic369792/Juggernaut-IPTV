@@ -103,9 +103,7 @@ object GuideData {
                 }
             }
         }
-        // No EPG match — single neutral block, never fake shows
-        return listOf(
-            IptvRepository.GuideProgram(item.id, "No information", dayStartMs, dayEndMs)
-        )
+        // No EPG match — let TvGuideActivity.fillGuideGaps fill the visible window
+return emptyList()
     }
 }
