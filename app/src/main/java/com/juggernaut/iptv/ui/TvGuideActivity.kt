@@ -1,318 +1,416 @@
-package com.juggernaut.iptv.data
+package com.juggernaut.iptv.ui
 
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.widget.*
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.MediaItem
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
+import com.juggernaut.iptv.data.IptvRepository
+import com.juggernaut.iptv.data.PrefsManager
 import com.juggernaut.iptv.model.ContentType
-import com.juggernaut.iptv.model.EpgProgram
 import com.juggernaut.iptv.model.MediaItemModel
-import com.juggernaut.iptv.model.PortalConfig
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.text.SimpleDateFormat
+import java.util.*
+import java.util.concurrent.TimeUnit
 
-object IptvRepository {
-    class EpgList : ArrayList<EpgProgram>()
-    data class GuideProgram(val channelId: String, val title: String, val startMs: Long, val endMs: Long)
-    data class ChannelMatch(val item: MediaItemModel, val score: Int, val reason: String)
+class TvGuideActivity : AppCompatActivity() {
 
-    private val BACKUP_EPG_URLS = listOf(
-        "https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz",
-        "https://epgshare01.online/epgshare01/epg_ripper_US_LOCALS1.xml.gz",
-        "https://epgshare01.online/epgshare01/epg_ripper_US_SPORTS1.xml.gz",
-        "https://www.open-epg.com/files/unitedstates.xml.gz",
-        "https://www.open-epg.com/files/unitedkingdom.xml.gz",
-        "https://www.open-epg.com/files/canada.xml.gz"
-    )
+    private lateinit var prefs: PrefsManager
+    private val dpMin = 3.2f
+    private val leftW = 210
+    private val rowH = 54
+    private val rulerH = 36
 
-    private val backupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var stage = 0
+    private var selectedMenu = "TV"
+    private var selectedGroup = "All channels"
+    private var channels: List<MediaItemModel> = emptyList()
+    private var limit = 60
+    private var filteredCount = 0
+    private var syncing = false
+    private var loadingMore = false
+    private var launchedFullPlayer = false
+    private val expandedPortalIds = mutableSetOf<String>()
 
-    var rawLive: List<MediaItemModel> = emptyList()
-    var rawVod: List<MediaItemModel> = emptyList()
-    var rawSeries: List<MediaItemModel> = emptyList()
-    var liveItems: List<MediaItemModel> = emptyList()
-    var vodItems: List<MediaItemModel> = emptyList()
-    var seriesItems: List<MediaItemModel> = emptyList()
+    private var timelineStartMs: Long = 0L
+    private val timelineHours = 24
 
-    var epgMap: Map<String, EpgList> = emptyMap()
-    var backupEpgMaps: List<Map<String, EpgList>> = emptyList()
-    var detectedEpgUrl: String = ""
-    var epgStatusText: String = "Built-in guide active"
+    private lateinit var rootRow: LinearLayout
+    private lateinit var menuContainer: FrameLayout
+    private lateinit var groupsContainer: FrameLayout
+    private lateinit var llLeft: LinearLayout
+    private lateinit var llRight: LinearLayout
+    private lateinit var svLeft: ScrollView
+    private lateinit var svRight: ScrollView
+    private lateinit var hScroll: HorizontalScrollView
+    private lateinit var nowLine: View
+    private lateinit var nowDot: View
+    private lateinit var rulerClock: TextView
 
-    @Volatile
-    var epgVersion: Int = 0
+    private lateinit var previewBox: LinearLayout
+    private lateinit var previewView: PlayerView
+    private lateinit var tvInfoTitle: TextView
+    private lateinit var tvInfoMeta: TextView
+    private lateinit var pbProgress: ProgressBar
+    private lateinit var tvRemaining: TextView
+    private lateinit var tvSourceGroup: TextView
 
-    private var activeConfig: PortalConfig? = null
+    private var player: ExoPlayer? = null
+    private var inlineItem: MediaItemModel? = null
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).build()
+    private val timeFmt by lazy { SimpleDateFormat("h:mm a", Locale.US) }
+    private val rulerFmt by lazy { SimpleDateFormat("EEE, MMM d, h:mm a", Locale.US) }
 
-    @Volatile
-    private var epgLoading = false
-
-    fun clearAll() {
-        rawLive = emptyList()
-        rawVod = emptyList()
-        rawSeries = emptyList()
-        liveItems = emptyList()
-        vodItems = emptyList()
-        seriesItems = emptyList()
-        epgMap = emptyMap()
-        backupEpgMaps = emptyList()
-        detectedEpgUrl = ""
-        epgStatusText = "Built-in guide active"
-        activeConfig = null
-        epgLoading = false
-    }
-
-    fun isEpgLoading(): Boolean = epgLoading
-
-    suspend fun loadAllContent(config: PortalConfig): Result<Boolean> = withContext(Dispatchers.IO) {
-        try {
-            detectedEpgUrl = ""
-            epgMap = emptyMap()
-            backupEpgMaps = emptyList()
-            epgStatusText = "Built-in guide active"
-            activeConfig = config
-
-            if (config.mode == "XTREAM") {
-                val server = PlaylistFetcher.normalizeUrl(config.serverUrl)
-                if (server.isBlank() || config.username.isBlank() || config.password.isBlank())
-                    return@withContext Result.failure(Exception("Enter Server URL, Username, and Password"))
-                val c = config.copy(serverUrl = server)
-                val base = "$server/player_api.php?username=${config.username}&password=${config.password}"
-                rawLive = runCatching { PlaylistFetcher.fetchXtreamLive(c, "$base&action=get_live_streams") }.getOrElse { emptyList() }
-                rawVod = runCatching { PlaylistFetcher.fetchXtreamVod(c, "$base&action=get_vod_streams") }.getOrElse { emptyList() }
-                rawSeries = emptyList()
-                if (rawLive.isEmpty() && rawVod.isEmpty())
-                    return@withContext Result.failure(Exception("No channels found. Check Xtream login."))
-            } else {
-                val m3u = PlaylistFetcher.normalizeUrl(config.m3uUrl)
-                if (m3u.isBlank() || (!m3u.startsWith("http://", true) && !m3u.startsWith("https://", true)))
-                    return@withContext Result.failure(Exception("Enter full M3U URL starting with http://"))
-                val parsed = runCatching { PlaylistFetcher.fetchM3uStream(m3u) }.getOrElse { emptyList() }
-                if (parsed.isEmpty()) return@withContext Result.failure(Exception("No channels loaded. Check M3U URL."))
-                rawLive = parsed.filter { it.type == ContentType.LIVE }
-                rawVod = parsed.filter { it.type == ContentType.VOD }
-                rawSeries = parsed.filter { it.type == ContentType.SERIES }
-                if (rawLive.isEmpty()) rawLive = parsed
-            }
-
-            applyGroupFilter(emptySet())
-
-            startEpgLoadInBackground(config)
-
-            Result.success(true)
-        } catch (t: Throwable) {
-            Result.failure(Exception(t.message ?: "Failed to load playlist"))
+    private val timeTicker = object : Runnable {
+        override fun run() {
+            updateNow()
+            scrollNow()
+            hScroll.postDelayed(this, 60_000)
         }
     }
 
-    fun startEpgLoadInBackground(config: PortalConfig? = activeConfig) {
-        val cfg = config ?: return
-        if (epgLoading) return
-        epgLoading = true
-        epgStatusText = "Loading playlist EPG..."
-        backupScope.launch {
-            try {
-                val epgUrl = PlaylistFetcher.resolveEpgUrl(cfg, detectedEpgUrl)
-                if (epgUrl.isNotBlank()) {
-                    val result: Pair<Map<String, EpgList>?, String>? = runCatching {
-                        PlaylistFetcher.loadEpg(epgUrl)
-                    }.getOrNull()
-                    val res = result?.first
-                    if (res != null) {
-                        epgMap = res
-                        epgStatusText = result.second
-                        epgVersion++
-                    }
+    private var lastEpgVersion = -1
+
+    private val epgWaitTicker = object : Runnable {
+        override fun run() {
+            if (IptvRepository.epgVersion != lastEpgVersion) {
+                lastEpgVersion = IptvRepository.epgVersion
+                rebuild(false)
+                scrollNow()
+            }
+            hScroll.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        prefs = PrefsManager(this)
+        expandedPortalIds.clear()
+        prefs.getActivePortalId()?.let { expandedPortalIds.add(it) }
+        channels = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+        timelineStartMs = System.currentTimeMillis() - 4 * 3600_000L
+
+        rootRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#0B0F14"))
+        }
+        menuContainer = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(-2, -1) }
+        groupsContainer = FrameLayout(this).apply { layoutParams = LinearLayout.LayoutParams(-2, -1) }
+        rootRow.addView(menuContainer)
+        rootRow.addView(groupsContainer)
+
+        val main = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+            setPadding(dp(10), dp(8), dp(10), dp(6))
+        }
+        main.addView(buildInspector())
+        main.addView(buildGrid())
+        rootRow.addView(main)
+        setContentView(rootRow)
+
+        setStage(0, false)
+        scrollNow()
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    stage == 2 -> setStage(1, true)
+                    stage == 1 -> setStage(0, true)
+                    else -> finish()
                 }
-            } catch (_: Throwable) { }
+            }
+        })
+    }
 
-            backupScope.launch {
-                try {
-                    val backups = loadBackupEpgsParallel()
-                    backupEpgMaps = backups
-                    if (backups.isNotEmpty()) {
-                        epgStatusText = "Backup EPG active (${backups.size}/${BACKUP_EPG_URLS.size})"
+    private fun setStage(newStage: Int, requestFocus: Boolean) {
+        stage = newStage.coerceIn(0, 2)
+        val collapsed = stage > 0
+        val showPanels = stage < 2
+
+        menuContainer.visibility = if (showPanels) View.VISIBLE else View.GONE
+        groupsContainer.visibility = if (showPanels) View.VISIBLE else View.GONE
+
+        menuContainer.removeAllViews()
+        if (showPanels) {
+            menuContainer.addView(TvGuidePanels.buildMenuRail(
+                this, collapsed, selectedMenu,
+                onSelect = { key ->
+                    selectedMenu = key
+                    when (key) {
+                        "TV" -> { setStage(1, true); rebuild(true) }
+                        "SPORTS" -> startActivity(Intent(this, SportsActivity::class.java))
+                        "MOVIES" -> startActivity(Intent(this, BrowserActivity::class.java).putExtra("CONTENT_TYPE", ContentType.VOD.name))
+                        "SHOWS" -> startActivity(Intent(this, BrowserActivity::class.java).putExtra("CONTENT_TYPE", ContentType.SERIES.name))
+                        "RECORDINGS" -> startActivity(Intent(this, RecordingsActivity::class.java))
+                        "MY_LIST" -> setStage(1, true)
+                        "SEARCH" -> setStage(1, true)
+                        "SETTINGS" -> startActivity(Intent(this, PortalManagerActivity::class.java))
+                        else -> setStage(1, true)
                     }
-                } catch (_: Throwable) { }
-                epgVersion++
-                epgLoading = false
-            }
+                },
+                onFocusIn = { if (stage == 2) setStage(1, false) }
+            ))
+        }
+
+        if (showPanels) {
+            rebuildGroupsPanel()
+        } else {
+            groupsContainer.removeAllViews()
+        }
+
+        if (requestFocus) {
+            if (stage == 1) groupsContainer.post { groupsContainer.getChildAt(0)?.requestFocus() }
+            else if (stage == 2) llRight.post { llRight.getChildAt(0)?.requestFocus() }
         }
     }
 
-    fun forceRefreshEpg() {
-        val config = activeConfig
-        if (config == null) {
-            epgStatusText = "No active playlist"
-            return
-        }
-        epgMap = emptyMap()
-        backupEpgMaps = emptyList()
-        epgVersion++
-        epgLoading = false
-        startEpgLoadInBackground(config)
-    }
-
-    private suspend fun loadBackupEpgsParallel(): List<Map<String, EpgList>> = coroutineScope {
-        BACKUP_EPG_URLS.map { url ->
-            async(Dispatchers.IO) {
-                val result: Pair<Map<String, EpgList>?, String>? = runCatching {
-                    PlaylistFetcher.loadEpg(url)
-                }.getOrNull()
-                result?.first
-            }
-        }.awaitAll().filterNotNull().filter { it.isNotEmpty() }
-    }
-
-    fun hasEpg(): Boolean = epgMap.isNotEmpty() || backupEpgMaps.isNotEmpty()
-
-    suspend fun reloadEpgOnly(config: PortalConfig): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        forceRefreshEpg()
-        true to epgStatusText
-    }
-
-    fun getAllLiveGroups(): List<String> =
-        rawLive.map { it.category.ifBlank { "General" } }.distinct().sorted()
-
-    fun applyGroupFilter(selectedLiveGroups: Set<String>) {
-        liveItems = if (selectedLiveGroups.isEmpty()) rawLive
-        else rawLive.filter { selectedLiveGroups.contains(it.category.ifBlank { "General" }) }
-        vodItems = rawVod
-        seriesItems = rawSeries
-    }
-
-    private fun normalizeSportsText(raw: String): String = raw.lowercase()
-        .replace("+", " plus ")
-        .replace(Regex("[^a-z0-9 ]"), " ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
-
-    fun findSportsMatches(
-        league: String,
-        title: String,
-        broadcasts: List<String>,
-        limit: Int = 30
-    ): List<ChannelMatch> {
-        val pool = (rawLive.ifEmpty { liveItems })
-            .distinctBy { "${it.name.lowercase()}|${it.category.lowercase()}|${it.streamUrl}" }
-
-        val leagueTokens = when (league.uppercase()) {
-            "NFL" -> listOf("nfl", "sunday ticket", "redzone", "football", "cbs", "fox", "nbc", "espn", "prime", "ppv", "event", "sport")
-            "NBA" -> listOf("nba", "basketball", "espn", "tnt", "abc", "ppv", "event", "sport")
-            "WNBA" -> listOf("wnba", "nba", "basketball", "espn", "prime", "ion", "ppv", "event", "sport")
-            "NASCAR" -> listOf("nascar", "motorsport", "racing", "f1", "formula 1", "dirtvision", "flosports", "fox", "nbc", "ppv", "event", "sport")
-            "UFC" -> listOf("ufc", "mma", "boxing", "fight", "ppv", "event", "espn", "dazn", "sport")
-            "PFL" -> listOf("pfl", "mma", "fight", "ppv", "event", "espn", "dazn", "sport")
-            "SOCCER" -> listOf("soccer", "football", "mls", "premier", "liga", "serie", "bundesliga", "uefa", "champions", "fanatiz", "bein", "peacock", "dazn", "event", "sport")
-            "GOLF" -> listOf("golf", "pga", "lpga", "cbs", "nbc", "espn", "sport")
-            "TENNIS" -> listOf("tennis", "atp", "wta", "espn", "sky", "ppv", "event", "sport")
-            "BOWLING" -> listOf("bowl", "pba", "fox", "fs1", "espn", "sport")
-            else -> listOf("sport", "espn", "ppv", "event")
-        }
-
-        val networkTokens = mapOf(
-            "espn" to listOf("espn", "espn plus"),
-            "abc" to listOf("abc", "local abc", "abc locals"),
-            "cbs" to listOf("cbs", "local cbs", "cbs locals"),
-            "fox" to listOf("fox", "local fox", "fox locals", "fs1", "fs2"),
-            "nbc" to listOf("nbc", "local nbc", "nbc locals", "peacock"),
-            "peacock" to listOf("peacock"),
-            "prime" to listOf("prime", "amazon"),
-            "amazon" to listOf("amazon", "prime"),
-            "dazn" to listOf("dazn"),
-            "sky" to listOf("sky", "sky sports"),
-            "tnt" to listOf("tnt", "sports"),
-            "ppv" to listOf("ppv", "live events", "events")
-        )
-
-        val stopWords = setOf(
-            "vs", "at", "the", "and", "live", "cup", "series", "night",
-            "main", "event", "round", "final", "championship", "game"
-        )
-        val titleKeys = normalizeSportsText(title)
-            .split(" ")
-            .filter { it.length >= 3 && it !in stopWords }
+    private fun buildGroupsForPortal(portal: PrefsManager.SavedPortal): List<String> {
+        val isActive = portal.id == prefs.getActivePortalId()
+        val selected = prefs.getSelectedGroups(ContentType.LIVE.name)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
             .distinct()
 
-        val normBroadcasts = broadcasts.map(::normalizeSportsText).filter { it.isNotEmpty() }
-        val expandedBroadcastTokens = normBroadcasts.flatMap { b ->
-            val mapped = networkTokens.entries
-                .filter { (k, _) -> b.contains(k) }
-                .flatMap { it.value }
-            listOf(b) + mapped
-        }.distinct()
-
-        return pool.mapNotNull { ch ->
-            val name = normalizeSportsText(ch.name)
-            val cat = normalizeSportsText(ch.category)
-            var score = 0
-            var reason: String? = null
-
-            if (titleKeys.any { name.contains(it) }) {
-                score += 150
-                reason = "Event match"
-            }
-            if (hasEpg()) {
-                val (nowTitle, _) = getNowAndNext(ch.id, ch.category, ch.name)
-                val nowNorm = normalizeSportsText(nowTitle)
-                if (titleKeys.any { nowNorm.contains(it) }) {
-                    score += 125
-                    reason = reason ?: "EPG live"
-                }
-            }
-            expandedBroadcastTokens.forEachIndexed { idx, tok ->
-                when {
-                    name.contains(tok) -> {
-                        score += (110 - idx * 4).coerceAtLeast(45)
-                        if (reason == null) reason = ch.category.ifBlank { tok.uppercase() }
-                    }
-                    cat.contains(tok) -> {
-                        score += (90 - idx * 4).coerceAtLeast(35)
-                        if (reason == null) reason = ch.category.ifBlank { tok.uppercase() }
-                    }
-                }
-            }
-            leagueTokens.forEachIndexed { idx, tok ->
-                val inCat = cat.contains(tok)
-                val inName = name.contains(tok)
-                if (inCat || inName) {
-                    val base = if (idx == 0 && inCat) 85 else if (inCat) 60 else 45
-                    score += (base - idx * 3).coerceAtLeast(15)
-                    if (reason == null) reason = ch.category.ifBlank { tok.uppercase() }
-                }
-            }
-            if (cat.contains("24 7") || cat.contains("replay") || cat.contains("radio") || cat.contains("movie")) {
-                score -= 35
-            }
-            if (score > 0) ChannelMatch(ch, score, reason ?: ch.category.ifBlank { "Sports" }) else null
-        }.sortedByDescending { it.score }.take(limit)
-    }
-
-    fun getDayBounds(dayOffset: Int): Pair<Long, Long> = GuideData.getDayBounds(dayOffset)
-
-    fun getProgramsForChannel(item: MediaItemModel, start: Long, end: Long): List<GuideProgram> {
-        val main = GuideData.getPrograms(item, start, end, epgMap)
-        if (main.isNotEmpty()) return main
-        for (map in backupEpgMaps) {
-            val progs = GuideData.getPrograms(item, start, end, map)
-            if (progs.isNotEmpty()) return progs
+        val loaded = if (isActive) {
+            channels.map { it.category.ifBlank { "General" }.trim() }.distinct()
+        } else {
+            emptyList()
         }
-        return emptyList()
+
+        val merged = if (selected.isNotEmpty()) selected else loaded.sorted()
+        return buildList {
+            add("Favorites")
+            add("All channels")
+            addAll(merged.filterNot {
+                it.equals("Favorites", ignoreCase = true) || it.equals("All channels", ignoreCase = true)
+            })
+        }
     }
 
-    fun getNowAndNext(channelId: String, category: String = "", channelName: String = ""): Pair<String, String> {
-        val primary = GuideData.getNowAndNext(channelId, category, channelName, epgMap)
-        if (primary.first.isNotBlank() && primary.first != "No information") return primary
-        for (map in backupEpgMaps) {
-            val backup = GuideData.getNowAndNext(channelId, category, channelName, map)
-            if (backup.first.isNotBlank() && backup.first != "No information") return backup
-        }
-        return primary
+    private fun rebuildGroupsPanel() {
+        val portals = prefs.getSavedPortals()
+        val activeId = prefs.getActivePortalId()
+        val groupsMap = portals.associate { it.id to buildGroupsForPortal(it) }
+
+        val newPanel = TvGuidePanels.buildGroupsPanel(
+            act = this,
+            portals = portals,
+            expandedPortalIds = expandedPortalIds,
+            activePortalId = activeId,
+            groupsByPortalId = groupsMap,
+            selectedGroup = selectedGroup,
+            onPortalClick = { portal ->
+                if (expandedPortalIds.contains(portal.id)) {
+                    expandedPortalIds.remove(portal.id)
+                } else {
+                    expandedPortalIds.add(portal.id)
+                }
+                rebuildGroupsPanel()
+            },
+            onGroupClick = { portal, group ->
+                selectedGroup = group
+                limit = 60
+                clearPreview()
+                if (portal.id != activeId) {
+                    loadPortal(portal) {
+                        refreshChannels()
+                        setStage(2, true)
+                        rebuildGroupsPanel()
+                    }
+                } else {
+                    refreshChannels()
+                    setStage(2, true)
+                    rebuildGroupsPanel()
+                }
+            },
+            onFocusIn = { if (stage == 0 && selectedMenu == "TV") setStage(1, false) },
+            onEditGroups = { portal ->
+                prefs.setActivePortalId(portal.id)
+                prefs.savePortal(portal.toConfig())
+                startActivity(Intent(this, GroupPickerActivity::class.java)
+                    .putExtra("RETURN_TO_CALLER", true))
+            }
+        )
+
+        groupsContainer.removeAllViews()
+        groupsContainer.addView(newPanel)
+        if (stage == 1) newPanel.post { newPanel.requestFocus() }
     }
-}
-    private fun fillGuideGaps(
+
+    private fun refreshChannels() {
+        val all = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+        channels = when (selectedGroup) {
+            "All channels" -> all
+            "Favorites" -> {
+                val favs = prefs.getFavourites()
+                all.filter { favs.contains(it.streamUrl) }
+            }
+            else -> all.filter { it.category.ifBlank { "General" } == selectedGroup }
+        }
+        rebuild(true)
+        scrollNow()
+    }
+
+    private fun loadPortal(p: PrefsManager.SavedPortal, onDone: (() -> Unit)? = null) {
+        prefs.setActivePortalId(p.id)
+        prefs.savePortal(p.toConfig())
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                IptvRepository.clearAll()
+                IptvRepository.loadAllContent(p.toConfig())
+            }
+            if (res.isSuccess) {
+                val saved = prefs.getSelectedGroups(ContentType.LIVE.name)
+                if (saved.isNotEmpty()) IptvRepository.applyGroupFilter(saved)
+                channels = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+                selectedGroup = "All channels"
+                limit = 60
+                setStage(1, false)
+                refreshChannels()
+                lastEpgVersion = -1
+                hScroll.removeCallbacks(epgWaitTicker)
+                hScroll.post(epgWaitTicker)
+                onDone?.invoke()
+            } else {
+                Toast.makeText(this@TvGuideActivity, "Failed: ${res.exceptionOrNull()?.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun buildInspector() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(-1, dp(150)).apply { bottomMargin = dp(6) }
+
+        previewBox = LinearLayout(this@TvGuideActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(dp(270), -1).apply { rightMargin = dp(14) }
+            background = GradientDrawable().apply {
+                setColor(Color.BLACK); setStroke(dp(1), Color.parseColor("#2A3340")); cornerRadius = dp(8).toFloat()
+            }
+            setOnClickListener { openFull(inlineItem) }
+        }
+        previewView = PlayerView(this@TvGuideActivity).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -1); useController = false
+        }
+        previewBox.addView(previewView)
+        addView(previewBox)
+
+        val col = LinearLayout(this@TvGuideActivity).apply {
+            orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(0, -1, 1f)
+        }
+        tvInfoTitle = TextView(this@TvGuideActivity).apply {
+            text = "No information"; textSize = 20f; setTextColor(Color.WHITE); setTypeface(null, Typeface.BOLD)
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+        }
+        col.addView(tvInfoTitle)
+
+        val metaRow = LinearLayout(this@TvGuideActivity).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        tvInfoMeta = TextView(this@TvGuideActivity).apply { textSize = 13f; setTextColor(Color.parseColor("#CBD5E1")) }
+        pbProgress = ProgressBar(this@TvGuideActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100; progressTintList = ColorStateList.valueOf(Color.parseColor("#60A5FA"))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#253244"))
+            layoutParams = LinearLayout.LayoutParams(dp(80), dp(6)).apply { leftMargin = dp(10); rightMargin = dp(10) }
+        }
+        tvRemaining = TextView(this@TvGuideActivity).apply {
+            textSize = 13f; setTextColor(Color.parseColor("#94A3B8")); layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        }
+        tvSourceGroup = TextView(this@TvGuideActivity).apply {
+            textSize = 13f; setTextColor(Color.parseColor("#E2E8F0"))
+        }
+        metaRow.addView(tvInfoMeta); metaRow.addView(pbProgress); metaRow.addView(tvRemaining); metaRow.addView(tvSourceGroup)
+        col.addView(metaRow)
+        addView(col)
+    }
+
+    private fun buildGrid() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
+
+        val lc = LinearLayout(this@TvGuideActivity).apply {
+            orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(dp(leftW), -1)
+        }
+        rulerClock = TextView(this@TvGuideActivity).apply {
+            textSize = 13f; setTypeface(null, Typeface.BOLD); setTextColor(Color.parseColor("#60A5FA"))
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, dp(8), 0)
+            setBackgroundColor(Color.parseColor("#11161D"))
+            layoutParams = LinearLayout.LayoutParams(dp(leftW), dp(rulerH))
+        }
+        lc.addView(rulerClock)
+        llLeft = LinearLayout(this@TvGuideActivity).apply { orientation = LinearLayout.VERTICAL }
+        svLeft = ScrollView(this@TvGuideActivity).apply {
+            isVerticalScrollBarEnabled = false; isFocusable = false; isFocusableInTouchMode = false
+            layoutParams = LinearLayout.LayoutParams(dp(leftW), 0, 1f); addView(llLeft)
+        }
+        lc.addView(svLeft)
+        addView(lc)
+
+        val rc = FrameLayout(this@TvGuideActivity).apply { layoutParams = LinearLayout.LayoutParams(0, -1, 1f) }
+        hScroll = HorizontalScrollView(this@TvGuideActivity).apply {
+            isHorizontalScrollBarEnabled = false; isFocusable = false
+        }
+        val totalW = dp((timelineHours * 60 * dpMin).toInt())
+        val tl = LinearLayout(this@TvGuideActivity).apply {
+            orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(totalW, -1)
+        }
+        tl.addView(TimeRulerView(this@TvGuideActivity, dpMin, timelineStartMs), LinearLayout.LayoutParams(totalW, dp(rulerH)))
+        llRight = LinearLayout(this@TvGuideActivity).apply {
+            orientation = LinearLayout.VERTICAL; layoutParams = LinearLayout.LayoutParams(totalW, -2)
+        }
+        svRight = ScrollView(this@TvGuideActivity).apply {
+            isVerticalScrollBarEnabled = false; isFocusable = false; isFocusableInTouchMode = false
+            layoutParams = LinearLayout.LayoutParams(totalW, 0, 1f); addView(llRight)
+        }
+        tl.addView(svRight)
+        val holder = FrameLayout(this@TvGuideActivity).apply { layoutParams = FrameLayout.LayoutParams(totalW, -1) }
+        holder.addView(tl)
+        nowLine = View(this@TvGuideActivity).apply {
+            isClickable = false; isFocusable = false; setBackgroundColor(Color.parseColor("#93C5FD"))
+            layoutParams = FrameLayout.LayoutParams(dp(2), -1).apply { gravity = Gravity.TOP or Gravity.START }
+        }
+        nowDot = View(this@TvGuideActivity).apply {
+            isClickable = false; isFocusable = false
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.parseColor("#BFDBFE")) }
+            layoutParams = FrameLayout.LayoutParams(dp(10), dp(10)).apply {
+                gravity = Gravity.TOP or Gravity.START; topMargin = dp(rulerH - 5)
+            }
+        }
+        holder.addView(nowLine); holder.addView(nowDot); hScroll.addView(holder); rc.addView(hScroll); addView(rc)
+
+        svLeft.setOnScrollChangeListener { _, _, y, _, _ ->
+            if (!syncing) { syncing = true; svRight.scrollTo(svRight.scrollX, y); syncing = false }
+            maybeMore(y, svLeft)
+        }
+        svRight.setOnScrollChangeListener { _, _, y, _, _ ->
+            if (!syncing) { syncing = true; svLeft.scrollTo(svLeft.scrollX, y); syncing = false }
+            maybeMore(y, svRight)
+        }
+    }
+        private fun fillGuideGaps(
         channelId: String,
         progs: List<IptvRepository.GuideProgram>,
         dStart: Long,
