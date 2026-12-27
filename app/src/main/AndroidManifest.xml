@@ -21,14 +21,15 @@
         android:required="false" />
 
     <application
-        android:allowBackup="true"
-        android:banner="@drawable/tv_banner"
-        android:icon="@drawable/ic_juggernaut_logo"
-        android:label="Juggernaut Media Center"
-        android:largeHeap="true"
-        android:supportsRtl="true"
-        android:theme="@style/Theme.Juggernaut"
-        android:usesCleartextTraffic="true">
+    android:allowBackup="true"
+    android:banner="@drawable/tv_banner"
+    android:icon="@drawable/app_logo"
+    android:roundIcon="@drawable/app_logo"
+    android:label="Juggernaut Media Center"
+    android:largeHeap="true"
+    android:supportsRtl="true"
+    android:theme="@style/Theme.Juggernaut"
+    android:usesCleartextTraffic="true">
 
         <activity
             android:name=".ui.LoginActivity"
