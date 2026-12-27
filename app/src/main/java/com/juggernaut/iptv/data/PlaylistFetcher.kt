@@ -24,7 +24,7 @@ internal object PlaylistFetcher {
     private const val MAX_LIVE = 15000
     private const val MAX_VOD = 2000
     private const val MAX_SERIES = 500
-    private const val MAX_EPG_PROGRAMS = 120000
+    private const val MAX_EPG_PROGRAMS = 80000
 
     private val rxQuality = Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264)\\b")
     private val rxRegion = Regex("\\b(east|west|central|mountain|pacific)\\b")
@@ -219,8 +219,8 @@ internal object PlaylistFetcher {
                 val parser = XmlPullParserFactory.newInstance().newPullParser()
                 parser.setInput(SanitizingReader(InputStreamReader(stream, Charsets.UTF_8)))
 
-                val map = HashMap<String, IptvRepository.EpgList>()
-                val aliases = HashMap<String, String>()
+                val map = HashMap<String, IptvRepository.EpgList>(2048)
+                val aliases = HashMap<String, String>(2048)
                 val f1 = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
                 val f2 = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
                 val now = System.currentTimeMillis()
@@ -267,6 +267,9 @@ internal object PlaylistFetcher {
                                         }
                                         val normId = normAlias(currentChannelId)
                                         if (normId.isNotBlank()) aliases[normId] = currentChannelId
+                                        val baseId = currentChannelId.removeSuffix(".us").removeSuffix(".uk").removeSuffix(".ca")
+                                        val normBase = normAlias(baseId)
+                                        if (normBase.isNotBlank()) aliases[normBase] = currentChannelId
                                     }
                                     inChannel = false
                                 }
