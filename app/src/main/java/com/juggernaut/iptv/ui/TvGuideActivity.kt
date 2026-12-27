@@ -791,13 +791,21 @@ class TvGuideActivity : AppCompatActivity() {
     }
 
     private fun buildExo(): ExoPlayer {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("IPTVSmarters/1.0")
-            .setConnectTimeoutMs(15000).setReadTimeoutMs(15000)
-            .setAllowCrossProtocolRedirects(true)
-        return ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory)).build()
-    }
+    val httpFactory = DefaultHttpDataSource.Factory()
+        .setUserAgent("IPTVSmarters/1.0")
+        .setConnectTimeoutMs(30000)
+        .setReadTimeoutMs(30000)
+        .setAllowCrossProtocolRedirects(true)
+
+    val loadControl = androidx.media3.exoplayer.upstream.DefaultLoadControl.Builder()
+        .setBufferDurationsMs(2000, 12000, 1500, 2500)
+        .build()
+
+    return ExoPlayer.Builder(this)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+        .setLoadControl(loadControl)
+        .build()
+}
 
     private fun openFull(item: MediaItemModel?) {
         if (item == null) return
