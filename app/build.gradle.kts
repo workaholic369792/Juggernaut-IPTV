@@ -8,11 +8,26 @@ android {
     compileSdk = 34
 
     defaultConfig {
-    applicationId = "com.juggernaut.iptv"
-    minSdk = 23
-    targetSdk = 35
-    versionCode = (System.currentTimeMillis() / 1000).toInt()
-    versionName = "3.3.4"
+        applicationId = "com.juggernaut.iptv"
+        minSdk = 23
+        targetSdk = 35
+        versionCode = (System.currentTimeMillis() / 1000).toInt()
+        versionName = "3.3.4"
+    }
+
+    signingConfigs {
+        create("stable") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("stable")
+        }
     }
 
     buildFeatures {
