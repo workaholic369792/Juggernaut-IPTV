@@ -8,9 +8,11 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.juggernaut.iptv.R
 import com.juggernaut.iptv.data.PrefsManager
 
 object TvGuidePanels {
@@ -32,17 +34,39 @@ object TvGuidePanels {
             )
         }
 
-        val brand = TextView(act).apply {
-            text = if (collapsed) "JMC" else "Juggernaut\nMedia Center"
-            textSize = if (collapsed) 12f else 18f
-            setTextColor(Color.parseColor("#22D3EE"))
-            setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD))
-            letterSpacing = 0.04f
-            gravity = if (collapsed) Gravity.CENTER else Gravity.START
-            setPadding(4, 8, 4, if (collapsed) 28 else 40)
-            maxLines = 2
+        // --- Brand: projector / Smart TV image instead of "J" / "JMC" ---
+        val brandRow = LinearLayout(act).apply {
+            orientation = if (collapsed) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(4, 8, 4, if (collapsed) 20 else 28)
         }
-        col.addView(brand)
+
+        val logoSize = if (collapsed) 48 else 52
+        val logo = ImageView(act).apply {
+            setImageResource(R.drawable.app_logo)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(act, 10).toFloat()
+            }
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(dp(act, logoSize), dp(act, logoSize)).apply {
+                if (!collapsed) rightMargin = dp(act, 10)
+            }
+        }
+        brandRow.addView(logo)
+
+        if (!collapsed) {
+            brandRow.addView(TextView(act).apply {
+                text = "Juggernaut\nMedia Center"
+                textSize = 16f
+                setTextColor(Color.parseColor("#22D3EE"))
+                setTypeface(Typeface.create("sans-serif-black", Typeface.BOLD))
+                letterSpacing = 0.04f
+                maxLines = 2
+            })
+        }
+        col.addView(brandRow)
 
         val items = listOf(
             "SEARCH" to "🔍|Search",
@@ -96,7 +120,6 @@ object TvGuidePanels {
             col.addView(tv)
         }
 
-        // Spacer pushes Settings to the bottom
         col.addView(View(act).apply {
             layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
         })
