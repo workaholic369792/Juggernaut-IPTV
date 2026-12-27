@@ -24,10 +24,11 @@ internal object PlaylistFetcher {
     private const val MAX_LIVE = 15000
     private const val MAX_VOD = 2000
     private const val MAX_SERIES = 500
-    private const val MAX_EPG_PROGRAMS = 80000
+    private const val MAX_EPG_PROGRAMS = 120000
 
     private val rxQuality = Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264)\\b")
     private val rxRegion = Regex("\\b(east|west|central|mountain|pacific)\\b")
+    private val rxNoise = Regex("\\b(channel|network|television|tv|plus|the)\\b")
     private val rxPrefix = Regex("(?i)^[a-z]{2,3}\\s*\\|\\s*")
     private val rxSuffix = Regex("(?i)\\s*\\|\\s*.*$")
     private val rxNonAlnum = Regex("[^a-z0-9]")
@@ -207,6 +208,7 @@ internal object PlaylistFetcher {
     private fun normAlias(s: String): String = s.lowercase()
         .replace(rxQuality, "")
         .replace(rxRegion, "")
+        .replace(rxNoise, "")
         .replace(rxPrefix, "")
         .replace(rxSuffix, "")
         .replace(rxNonAlnum, "")
@@ -220,7 +222,7 @@ internal object PlaylistFetcher {
                 parser.setInput(SanitizingReader(InputStreamReader(stream, Charsets.UTF_8)))
 
                 val map = HashMap<String, IptvRepository.EpgList>(2048)
-                val aliases = HashMap<String, String>(2048)
+                val aliases = HashMap<String, String>(4096)
                 val f1 = SimpleDateFormat("yyyyMMddHHmmss Z", Locale.US)
                 val f2 = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
                 val now = System.currentTimeMillis()
@@ -234,7 +236,6 @@ internal object PlaylistFetcher {
 
                 var inChannel = false
                 var currentChannelId = ""
-                var displayName = ""
 
                 while (ev != XmlPullParser.END_DOCUMENT) {
                     when (ev) {
@@ -243,10 +244,11 @@ internal object PlaylistFetcher {
                                 "channel" -> {
                                     inChannel = true
                                     currentChannelId = parser.getAttributeValue(null, "id")?.lowercase() ?: ""
-                                    displayName = ""
                                 }
-                                "display-name" -> if (inChannel) {
-                                    displayName = runCatching { parser.nextText() }.getOrDefault("")
+                                "display-name" -> if (inChannel && currentChannelId.isNotBlank()) {
+                                    val dn = runCatching { parser.nextText() }.getOrDefault("")
+                                    val n = normAlias(dn)
+                                    if (n.isNotBlank()) aliases[n] = currentChannelId
                                 }
                                 "programme" -> {
                                     chId = parser.getAttributeValue(null, "channel")?.lowercase() ?: ""
@@ -261,17 +263,15 @@ internal object PlaylistFetcher {
                             when (parser.name) {
                                 "channel" -> {
                                     if (inChannel && currentChannelId.isNotBlank()) {
-                                        if (displayName.isNotBlank()) {
-                                            val norm = normAlias(displayName)
-                                            if (norm.isNotBlank()) aliases[norm] = currentChannelId
-                                        }
                                         val normId = normAlias(currentChannelId)
                                         if (normId.isNotBlank()) aliases[normId] = currentChannelId
-                                        val baseId = currentChannelId.removeSuffix(".us").removeSuffix(".uk").removeSuffix(".ca")
-                                        val normBase = normAlias(baseId)
+                                        val base = currentChannelId
+                                            .removeSuffix(".us").removeSuffix(".uk").removeSuffix(".ca")
+                                        val normBase = normAlias(base)
                                         if (normBase.isNotBlank()) aliases[normBase] = currentChannelId
                                     }
                                     inChannel = false
+                                    currentChannelId = ""
                                 }
                                 "programme" -> {
                                     if (chId.isNotBlank() && title.isNotBlank() && total < MAX_EPG_PROGRAMS) {
