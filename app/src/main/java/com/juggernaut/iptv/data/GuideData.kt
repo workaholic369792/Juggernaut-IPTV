@@ -6,12 +6,18 @@ import java.util.Calendar
 
 object GuideData {
 
+    private val rxQuality = Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264)\\b")
+    private val rxRegion = Regex("\\b(east|west|central|mountain|pacific)\\b")
+    private val rxPrefix = Regex("(?i)^[a-z]{2,3}\\s*\\|\\s*")
+    private val rxSuffix = Regex("(?i)\\s*\\|\\s*.*$")
+    private val rxNonAlnum = Regex("[^a-z0-9]")
+
     fun normKey(s: String): String = s.lowercase()
-        .replace(Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264)\\b"), "")
-        .replace(Regex("\\b(east|west|central|mountain|pacific)\\b"), "")
-        .replace(Regex("(?i)^[a-z]{2,3}\\s*\\|\\s*"), "")
-        .replace(Regex("(?i)\\s*\\|\\s*.*$"), "")
-        .replace(Regex("[^a-z0-9]"), "")
+        .replace(rxQuality, "")
+        .replace(rxRegion, "")
+        .replace(rxPrefix, "")
+        .replace(rxSuffix, "")
+        .replace(rxNonAlnum, "")
 
     fun getDayBounds(dayOffset: Int): Pair<Long, Long> {
         val cal = Calendar.getInstance().apply {
@@ -44,66 +50,49 @@ object GuideData {
         item: MediaItemModel, dayStartMs: Long, dayEndMs: Long,
         epgMap: Map<String, IptvRepository.EpgList>
     ): List<IptvRepository.GuideProgram> {
-        if (epgMap.isNotEmpty()) {
-            val rawName = item.name
-            val short = rawName.substringAfter(":").trim()
-            val cleaned = rawName
-                .replace(Regex("(?i)^[a-z]{2,3}\\s*\\|\\s*"), "")
-                .replace(Regex("(?i)\\s*\\|\\s*.*$"), "")
-                .trim()
+        if (epgMap.isEmpty()) return emptyList()
 
-            val candidates = mutableListOf<String>()
-            if (item.epgChannelId.isNotBlank()) {
-                candidates.add(item.epgChannelId.lowercase())
-                candidates.add(normKey(item.epgChannelId))
-                candidates.add(item.epgChannelId.lowercase() + ".us")
-            }
-            if (rawName.isNotBlank()) {
-                candidates.add(rawName.lowercase())
-                candidates.add(normKey(rawName))
-            }
-            if (short.isNotBlank()) {
-                candidates.add(short.lowercase())
-                candidates.add(normKey(short))
-                candidates.add(short.lowercase() + ".us")
-            }
-            if (cleaned.isNotBlank() && cleaned != rawName) {
-                candidates.add(cleaned.lowercase())
-                candidates.add(normKey(cleaned))
-                candidates.add(cleaned.lowercase() + ".us")
-            }
+        val rawName = item.name
+        val short = rawName.substringAfter(":").trim()
+        val cleaned = rawName
+            .replace(rxPrefix, "")
+            .replace(rxSuffix, "")
+            .trim()
 
-            // Exact lookup
-            for (id in candidates) {
-                if (id.isBlank()) continue
-                val list = epgMap[id]
-                    ?: epgMap.entries.firstOrNull { it.key.equals(id, true) }?.value
-                if (!list.isNullOrEmpty()) {
-                    val overlap = list
-                        .filter { it.endTimeMs > dayStartMs && it.startTimeMs < dayEndMs && it.title.isNotBlank() }
-                        .map { IptvRepository.GuideProgram(item.id, it.title.trim(), it.startTimeMs, it.endTimeMs) }
-                        .sortedBy { it.startMs }
-                    if (overlap.isNotEmpty()) return overlap
-                }
-            }
+        val candidates = ArrayList<String>(12)
+        if (item.epgChannelId.isNotBlank()) {
+            candidates.add(item.epgChannelId.lowercase())
+            candidates.add(normKey(item.epgChannelId))
+            candidates.add(item.epgChannelId.lowercase() + ".us")
+        }
+        if (rawName.isNotBlank()) {
+            candidates.add(rawName.lowercase())
+            candidates.add(normKey(rawName))
+        }
+        if (short.isNotBlank()) {
+            candidates.add(short.lowercase())
+            candidates.add(normKey(short))
+            candidates.add(short.lowercase() + ".us")
+        }
+        if (cleaned.isNotBlank() && cleaned != rawName) {
+            candidates.add(cleaned.lowercase())
+            candidates.add(normKey(cleaned))
+            candidates.add(cleaned.lowercase() + ".us")
+        }
 
-            // Fuzzy lookup by normalized key
-            val normCandidates = candidates.map { normKey(it) }.filter { it.length >= 3 }.distinct()
-            for (nc in normCandidates) {
-                val hit = epgMap.entries.firstOrNull { (k, _) ->
-                    val nk = normKey(k)
-                    nk == nc || nk.contains(nc) || nc.contains(nk)
-                }?.value
-                if (!hit.isNullOrEmpty()) {
-                    val overlap = hit
-                        .filter { it.endTimeMs > dayStartMs && it.startTimeMs < dayEndMs && it.title.isNotBlank() }
-                        .map { IptvRepository.GuideProgram(item.id, it.title.trim(), it.startTimeMs, it.endTimeMs) }
-                        .sortedBy { it.startMs }
-                    if (overlap.isNotEmpty()) return overlap
-                }
+        // Fast exact lookup only — aliases/normalized keys are already inserted during EPG load
+        for (id in candidates) {
+            if (id.isBlank()) continue
+            val list = epgMap[id] ?: epgMap.entries.firstOrNull { it.key.equals(id, true) }?.value
+            if (!list.isNullOrEmpty()) {
+                val overlap = list
+                    .filter { it.endTimeMs > dayStartMs && it.startTimeMs < dayEndMs && it.title.isNotBlank() }
+                    .map { IptvRepository.GuideProgram(item.id, it.title.trim(), it.startTimeMs, it.endTimeMs) }
+                    .sortedBy { it.startMs }
+                if (overlap.isNotEmpty()) return overlap
             }
         }
-        // No EPG match — let TvGuideActivity.fillGuideGaps fill the visible window
-return emptyList()
+
+        return emptyList()
     }
 }
