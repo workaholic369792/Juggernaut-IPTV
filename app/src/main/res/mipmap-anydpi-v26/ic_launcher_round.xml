@@ -4,6 +4,6 @@
     <foreground>
         <inset
             android:drawable="@drawable/app_logo"
-            android:inset="-25%" />
+            android:inset="-35%" />
     </foreground>
 </adaptive-icon>
