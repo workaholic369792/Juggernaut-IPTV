@@ -34,7 +34,6 @@ object TvGuidePanels {
             )
         }
 
-        // --- Brand: projector / Smart TV image instead of "J" / "JMC" ---
         val brandRow = LinearLayout(act).apply {
             orientation = if (collapsed) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -73,7 +72,7 @@ object TvGuidePanels {
             "TV" to "📺|TV",
             "SPORTS" to "🏆|Sports",
             "MOVIES" to "🎬|Movies",
-            "SHOWS" to "📼|Shows",
+            "SHOWS" to "📼|Series",
             "RECORDINGS" to "⏺|Recordings",
             "MY_LIST" to "🔖|My list"
         )
