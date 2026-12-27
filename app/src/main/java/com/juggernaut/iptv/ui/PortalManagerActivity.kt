@@ -28,6 +28,7 @@ class PortalManagerActivity : AppCompatActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         prefs = PrefsManager(this)
+        IptvRepository.init(applicationContext)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -142,9 +143,12 @@ class PortalManagerActivity : AppCompatActivity() {
                 setPadding(0, dp(4), 0, dp(12))
             })
 
+            val btnScroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+            }
             val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             btnRow.addView(makeBtn(if (isActive) "▶ RELOAD" else "▶ PLAY") { loadPortal(p) })
-            btnRow.addView(makeBtn("↻ REFRESH EPG") { refreshEpg(p) })
+            btnRow.addView(makeBtn("📡 EPG") { showEpgSourcesDialog(p) })
             btnRow.addView(makeBtn("✎ EDIT") {
                 startActivity(Intent(this@PortalManagerActivity, LoginActivity::class.java).apply {
                     putExtra("EDIT_PORTAL", true)
@@ -161,10 +165,167 @@ class PortalManagerActivity : AppCompatActivity() {
             })
             btnRow.addView(makeBtn("✎ RENAME") { renameDialog(p) })
             btnRow.addView(makeBtn("🗑 DELETE", Color.parseColor("#EF4444")) { confirmDelete(p) })
-            card.addView(btnRow)
+            btnScroll.addView(btnRow)
+            card.addView(btnScroll)
 
             llList.addView(card)
         }
+    }
+
+    private fun showEpgSourcesDialog(portal: PrefsManager.SavedPortal) {
+        prefs.setActivePortalId(portal.id)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(16), dp(20), dp(12))
+            setBackgroundColor(Color.parseColor("#111418"))
+        }
+
+        val title = TextView(this).apply {
+            text = "EPG sources"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(12))
+        }
+        root.addView(title)
+
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(360))
+            addView(listCol)
+        }
+        root.addView(scroll)
+
+        fun rebuildList() {
+            listCol.removeAllViews()
+            val sources = IptvRepository.listEpgSources()
+            sources.forEach { src ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(8), dp(10), dp(8), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) }
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(10).toFloat()
+                        setColor(Color.parseColor("#1A2029"))
+                    }
+                }
+
+                val cb = CheckBox(this).apply {
+                    isChecked = src.enabled
+                    buttonTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#22D3EE"))
+                    setOnCheckedChangeListener { _, checked ->
+                        IptvRepository.setSourceEnabled(src.id, checked)
+                    }
+                }
+                row.addView(cb)
+
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+                }
+                col.addView(TextView(this).apply {
+                    text = src.name
+                    textSize = 15f
+                    setTextColor(Color.WHITE)
+                    setTypeface(null, Typeface.BOLD)
+                })
+                col.addView(TextView(this).apply {
+                    text = src.url
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                row.addView(col)
+
+                if (!src.isPlaylist && src.id.startsWith("custom:")) {
+                    val del = TextView(this).apply {
+                        text = "🗑"
+                        textSize = 16f
+                        setTextColor(Color.parseColor("#EF4444"))
+                        setPadding(dp(10), dp(4), dp(4), dp(4))
+                        setOnClickListener {
+                            IptvRepository.removeCustomSource(src.id)
+                            rebuildList()
+                        }
+                    }
+                    row.addView(del)
+                }
+
+                listCol.addView(row)
+            }
+        }
+        rebuildList()
+
+        val addBtn = TextView(this).apply {
+            text = "+  Add source"
+            textSize = 15f
+            setTextColor(Color.parseColor("#22D3EE"))
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(14), dp(8), dp(10))
+            setOnClickListener {
+                showAddCustomEpgDialog { rebuildList() }
+            }
+        }
+        root.addView(addBtn)
+
+        root.addView(TextView(this).apply {
+            text = "EPG sources should be assigned in the playlist settings"
+            textSize = 12f
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(dp(8), dp(4), dp(8), dp(8))
+        })
+
+        val dlg = AlertDialog.Builder(this)
+            .setView(root)
+            .setPositiveButton("Refresh EPG", null)
+            .setNegativeButton("Close", null)
+            .create()
+        dlg.show()
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            IptvRepository.forceRefreshEpg()
+            Toast.makeText(this, "Refreshing EPG in background...", Toast.LENGTH_SHORT).show()
+            rebuildList()
+        }
+    }
+
+    private fun showAddCustomEpgDialog(onDone: () -> Unit) {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(8))
+        }
+        val nameEd = EditText(this).apply {
+            hint = "Source name (e.g. My EPG)"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+        }
+        val urlEd = EditText(this).apply {
+            hint = "http://.../xmltv.php?username=...&password=..."
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+        }
+        col.addView(nameEd)
+        col.addView(urlEd)
+
+        AlertDialog.Builder(this)
+            .setTitle("Add EPG source")
+            .setView(col)
+            .setPositiveButton("Add") { _, _ ->
+                val name = nameEd.text.toString().trim()
+                val url = urlEd.text.toString().trim()
+                if (url.isNotBlank()) {
+                    val ok = IptvRepository.addCustomSource(name, url)
+                    if (ok) {
+                        Toast.makeText(this, "EPG source added", Toast.LENGTH_SHORT).show()
+                        onDone()
+                    }
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun loadPortal(p: PrefsManager.SavedPortal) {
@@ -190,22 +351,6 @@ class PortalManagerActivity : AppCompatActivity() {
                 finish()
             } else {
                 tvStatus.text = "Error: ${res.exceptionOrNull()?.message ?: "Failed to load"}"
-            }
-        }
-    }
-
-    private fun refreshEpg(p: PrefsManager.SavedPortal) {
-        tvStatus.text = "Refreshing EPG for ${p.name}..."
-        lifecycleScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                IptvRepository.loadAllContent(p.toConfig())
-            }
-            if (res.isSuccess) {
-                getSharedPreferences("juggernaut_prefs", MODE_PRIVATE)
-                    .edit().putLong("LAST_EPG_REFRESH_MS", System.currentTimeMillis()).apply()
-                tvStatus.text = "EPG refreshed ✓"
-            } else {
-                tvStatus.text = "EPG refresh failed: ${res.exceptionOrNull()?.message ?: "error"}"
             }
         }
     }
