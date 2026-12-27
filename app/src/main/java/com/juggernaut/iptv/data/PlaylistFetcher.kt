@@ -417,3 +417,12 @@ internal object PlaylistFetcher {
         } catch (t: Throwable) {
             null to "EPG error: ${t.message ?: "failed"}"
         }
+    }
+
+    private fun parseTime(raw: String, vararg f: SimpleDateFormat): Long {
+        for (fmt in f) {
+            val t = runCatching { fmt.parse(raw)?.time }.getOrNull()
+            if (t != null) return t
+        }
+        return 0L
+    }
