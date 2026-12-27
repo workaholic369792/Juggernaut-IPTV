@@ -23,8 +23,8 @@
     <application
     android:allowBackup="true"
     android:banner="@drawable/tv_banner"
-    android:icon="@drawable/app_logo"
-    android:roundIcon="@drawable/app_logo"
+    android:icon="@drawable/app_logo_square"
+android:roundIcon="@drawable/app_logo_square"
     android:label="Juggernaut Media Center"
     android:largeHeap="true"
     android:supportsRtl="true"
