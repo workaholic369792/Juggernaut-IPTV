@@ -168,7 +168,8 @@ internal object PlaylistFetcher {
                         lastError = "Xtream live streams array is empty"
                     }
                 }
-                if (result != null) return result
+                val res = result
+                if (res != null) return res
             } catch (t: Throwable) {
                 lastError = t.message ?: t.javaClass.simpleName
             }
@@ -296,7 +297,8 @@ internal object PlaylistFetcher {
                         }
                     }
                 }
-                if (result != null) return result
+                val res = result
+                if (res != null) return res
                 lastError = errInUse
             } catch (t: Throwable) {
                 lastError = t.message ?: t.javaClass.simpleName
