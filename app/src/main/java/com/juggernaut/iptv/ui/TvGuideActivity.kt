@@ -95,7 +95,7 @@ class TvGuideActivity : AppCompatActivity() {
     private val epgWaitTicker = object : Runnable {
         override fun run() {
             if (isFinishing || isDestroyed) return
-            if (IptvRepository.epgVersion != lastEpgVersion) {
+            if (!IptvRepository.isEpgLoading() && IptvRepository.epgVersion != lastEpgVersion) {
                 lastEpgVersion = IptvRepository.epgVersion
                 rebuild(false)
                 scrollNow()
@@ -106,6 +106,7 @@ class TvGuideActivity : AppCompatActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        IptvRepository.init(applicationContext)
         prefs = PrefsManager(this)
         expandedPortalIds.clear()
         prefs.getActivePortalId()?.let { expandedPortalIds.add(it) }
@@ -261,6 +262,7 @@ class TvGuideActivity : AppCompatActivity() {
     }
 
     private fun refreshChannels() {
+        IptvRepository.ensureBackupEpgForGroup(selectedGroup)
         val all = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
         channels = when (selectedGroup) {
             "All channels" -> all
@@ -411,7 +413,7 @@ class TvGuideActivity : AppCompatActivity() {
             maybeMore(y, svRight)
         }
     }
-         private fun fillGuideGaps(
+        private fun fillGuideGaps(
         channelId: String,
         progs: List<IptvRepository.GuideProgram>,
         dStart: Long,
