@@ -36,38 +36,42 @@ class LoginActivity : AppCompatActivity() {
             !pm.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
     }
 
+    private fun appPrefs() = getSharedPreferences("juggernaut_prefs", MODE_PRIVATE)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        IptvRepository.init(applicationContext)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
         prefs = PrefsManager(this)
 
-        setupFields()
-        setupModeToggle()
-        setupQrCompanion()
-
         val isEditPortal = intent.getBooleanExtra("EDIT_PORTAL", false)
         val isNewPortal = intent.getBooleanExtra("NEW_PORTAL", false)
 
-        prefs.getPortal()?.let { saved ->
-            if (!isEditPortal && !isNewPortal) {
-                if (IptvRepository.rawLive.isNotEmpty()) {
-                    val savedGroups = prefs.getSelectedGroups(ContentType.LIVE.name)
-                    if (savedGroups.isNotEmpty()) {
-                        IptvRepository.applyGroupFilter(savedGroups)
-                        startActivity(Intent(this, HomeActivity::class.java))
-                    } else {
-                        startActivity(Intent(this, GroupPickerActivity::class.java))
-                    }
+        if (!isEditPortal && !isNewPortal) {
+            val savedConfig: PortalConfig? = prefs.getSavedPortals()
+                .firstOrNull { it.id == prefs.getActivePortalId() }?.toConfig()
+                ?: prefs.getSavedPortals().firstOrNull()?.toConfig()
+                ?: prefs.getPortal()
+
+            if (savedConfig != null) {
+                if (IptvRepository.rawLive.isNotEmpty() || IptvRepository.rawVod.isNotEmpty()) {
+                    routeAfterLoad()
                     finish()
                     return
                 } else {
-                    connectWithConfig(saved)
+                    binding.btnConnect.isEnabled = false
+                    binding.tvStatus.text = "Loading saved playlist..."
+                    connectWithConfig(savedConfig, autoStart = true)
                     return
                 }
             }
         }
+
+        setupFields()
+        setupModeToggle()
+        setupQrCompanion()
 
         binding.btnConnect.setOnClickListener {
             hideKeyboard()
@@ -80,8 +84,20 @@ class LoginActivity : AppCompatActivity() {
                     password = binding.etPassword.text.toString().trim(),
                     m3uUrl = binding.etM3uUrl.text.toString().trim(),
                     epgUrl = binding.etEpgUrl.text.toString().trim()
-                )
+                ),
+                autoStart = false
             )
+        }
+    }
+
+    private fun routeAfterLoad() {
+        val savedGroups = prefs.getSelectedGroups(ContentType.LIVE.name)
+        if (savedGroups.isNotEmpty()) IptvRepository.applyGroupFilter(savedGroups)
+        val lastScreen = appPrefs().getString("last_screen", "home")
+        when {
+            savedGroups.isEmpty() -> startActivity(Intent(this, GroupPickerActivity::class.java))
+            lastScreen == "guide" -> startActivity(Intent(this, TvGuideActivity::class.java))
+            else -> startActivity(Intent(this, HomeActivity::class.java))
         }
     }
 
@@ -155,7 +171,6 @@ class LoginActivity : AppCompatActivity() {
 
         binding.btnConnect.isFocusable = true
         binding.btnConnect.isFocusableInTouchMode = false
-
         updateImeOptions()
     }
 
@@ -230,29 +245,41 @@ class LoginActivity : AppCompatActivity() {
             companionServer = LocalCompanionServer { cfg ->
                 runOnUiThread {
                     binding.tvStatus.text = "Received from phone! Connecting..."
-                    connectWithConfig(cfg)
+                    connectWithConfig(cfg, autoStart = false)
                 }
             }.also { it.start() }
         }
     }
 
-    private fun connectWithConfig(config: PortalConfig) {
+    private fun connectWithConfig(config: PortalConfig, autoStart: Boolean = false) {
         binding.btnConnect.isEnabled = false
         binding.tvStatus.text = "Loading playlist..."
         lifecycleScope.launch {
             val result = IptvRepository.loadAllContent(config)
             if (result.isSuccess) {
-                // Force EPG refresh on next HomeActivity open
-                getSharedPreferences("juggernaut_prefs", MODE_PRIVATE)
-                    .edit().putLong("LAST_EPG_REFRESH_MS", 0L).apply()
+                appPrefs().edit().putLong("LAST_EPG_REFRESH_MS", 0L).apply()
 
                 val portalId = if (intent.getBooleanExtra("EDIT_PORTAL", false)) {
                     intent.getStringExtra("PORTAL_ID")
-                } else {
-                    null
+                } else null
+
+                if (!autoStart || prefs.getSavedPortals().isEmpty()) {
+                    prefs.saveOrUpdateSavedPortal(config, portalId)
                 }
-                prefs.saveOrUpdateSavedPortal(config, portalId)
-                startActivity(Intent(this@LoginActivity, GroupPickerActivity::class.java))
+
+                val savedGroups = prefs.getSelectedGroups(ContentType.LIVE.name)
+                if (savedGroups.isNotEmpty()) IptvRepository.applyGroupFilter(savedGroups)
+
+                if (autoStart) {
+                    val lastScreen = appPrefs().getString("last_screen", "home")
+                    when {
+                        savedGroups.isEmpty() -> startActivity(Intent(this@LoginActivity, GroupPickerActivity::class.java))
+                        lastScreen == "guide" -> startActivity(Intent(this@LoginActivity, TvGuideActivity::class.java))
+                        else -> startActivity(Intent(this@LoginActivity, HomeActivity::class.java))
+                    }
+                } else {
+                    startActivity(Intent(this@LoginActivity, GroupPickerActivity::class.java))
+                }
                 finish()
             } else {
                 binding.btnConnect.isEnabled = true
