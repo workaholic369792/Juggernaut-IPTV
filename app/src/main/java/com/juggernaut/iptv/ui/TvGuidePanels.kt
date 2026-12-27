@@ -26,7 +26,7 @@ object TvGuidePanels {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#111418"))
             setPadding(if (collapsed) 6 else 16, 16, if (collapsed) 6 else 16, 16)
-            layoutParams = LinearLayout.LayoutParams(
+            layoutParams = ViewGroup.LayoutParams(
                 if (collapsed) dp(act, 64) else dp(act, 220),
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
@@ -96,6 +96,7 @@ object TvGuidePanels {
             col.addView(tv)
         }
 
+        // Spacer pushes Settings to the bottom
         col.addView(View(act).apply {
             layoutParams = LinearLayout.LayoutParams(1, 0, 1f)
         })
@@ -113,6 +114,10 @@ object TvGuidePanels {
                 cornerRadius = dp(act, 10).toFloat()
                 setColor(if (isSettings && !collapsed) Color.parseColor("#E5E7EB") else Color.TRANSPARENT)
             }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
         settings.setOnClickListener { onSelect("SETTINGS") }
         settings.setOnFocusChangeListener { _, hasFocus ->
@@ -154,7 +159,7 @@ object TvGuidePanels {
         val col = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(16, 16, 16, 16)
-            layoutParams = LinearLayout.LayoutParams(dp(act, 240), ViewGroup.LayoutParams.MATCH_PARENT)
+            layoutParams = ViewGroup.LayoutParams(dp(act, 240), ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
         portals.forEach { portal ->
