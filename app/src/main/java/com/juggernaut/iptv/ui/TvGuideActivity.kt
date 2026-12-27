@@ -7,13 +7,19 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -34,6 +40,14 @@ import java.util.*
 import java.util.concurrent.TimeUnit
 
 class TvGuideActivity : AppCompatActivity() {
+
+    companion object {
+        private const val PREFS_NAME = "juggernaut_prefs"
+        private const val KEY_LAST_GROUP = "tv_last_group"
+        private const val KEY_LAST_CHANNEL_URL = "tv_last_channel_url"
+        private const val KEY_LAST_H_X = "tv_last_h_x"
+        private const val KEY_LAST_STAGE = "tv_last_stage"
+    }
 
     private lateinit var prefs: PrefsManager
     private val dpMin = 3.2f
@@ -82,10 +96,14 @@ class TvGuideActivity : AppCompatActivity() {
     private val timeFmt by lazy { SimpleDateFormat("h:mm a", Locale.US) }
     private val rulerFmt by lazy { SimpleDateFormat("EEE, MMM d, h:mm a", Locale.US) }
 
+    private var lastSelectedChannelUrl: String? = null
+    private var savedChannelUrlForRestore: String? = null
+    private var pendingRestoreChannel = false
+
     private val timeTicker = object : Runnable {
         override fun run() {
             updateNow()
-            scrollNow()
+            if (!pendingRestoreChannel) scrollNow()
             hScroll.postDelayed(this, 60_000)
         }
     }
@@ -98,19 +116,52 @@ class TvGuideActivity : AppCompatActivity() {
             if (IptvRepository.epgVersion != lastEpgVersion) {
                 lastEpgVersion = IptvRepository.epgVersion
                 rebuild(false)
-                scrollNow()
+                if (!pendingRestoreChannel) scrollNow()
             }
             hScroll.postDelayed(this, 1500)
         }
     }
 
+    private fun appPrefs() = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+
+    private fun applyFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyFullscreen()
+    }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        applyFullscreen()
         IptvRepository.init(applicationContext)
         prefs = PrefsManager(this)
+        appPrefs().edit().putString("last_screen", "guide").apply()
+
         expandedPortalIds.clear()
         prefs.getActivePortalId()?.let { expandedPortalIds.add(it) }
-        channels = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+
+        val p = appPrefs()
+        val allLive = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+        val savedGroupName = p.getString(KEY_LAST_GROUP, null)
+        if (!savedGroupName.isNullOrBlank() && savedGroupName != "All channels" &&
+            allLive.any { it.category.ifBlank { "General" } == savedGroupName }) {
+            selectedGroup = savedGroupName
+        }
+        channels = filterChannelsForGroup(selectedGroup)
+        savedChannelUrlForRestore = p.getString(KEY_LAST_CHANNEL_URL, null)
+        lastSelectedChannelUrl = savedChannelUrlForRestore
+        pendingRestoreChannel = !savedChannelUrlForRestore.isNullOrBlank()
         timelineStartMs = System.currentTimeMillis() - 4 * 3600_000L
 
         rootRow = LinearLayout(this).apply {
@@ -132,9 +183,10 @@ class TvGuideActivity : AppCompatActivity() {
         rootRow.addView(main)
         setContentView(rootRow)
 
-        setStage(0, false)
+        val savedStage = p.getInt(KEY_LAST_STAGE, 0).coerceIn(0, 2)
+        setStage(if (pendingRestoreChannel && savedStage == 0) 1 else savedStage, false)
         rebuild(false)
-        scrollNow()
+        if (!pendingRestoreChannel) scrollNow()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -145,6 +197,18 @@ class TvGuideActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    private fun filterChannelsForGroup(group: String): List<MediaItemModel> {
+        val all = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
+        return when (group) {
+            "All channels" -> all
+            "Favorites" -> {
+                val favs = prefs.getFavourites()
+                all.filter { favs.contains(it.streamUrl) }
+            }
+            else -> all.filter { it.category.ifBlank { "General" } == group }
+        }
     }
 
     private fun setStage(newStage: Int, requestFocus: Boolean) {
@@ -234,6 +298,7 @@ class TvGuideActivity : AppCompatActivity() {
             },
             onGroupClick = { portal, group ->
                 selectedGroup = group
+                appPrefs().edit().putString(KEY_LAST_GROUP, selectedGroup).apply()
                 limit = 60
                 clearPreview()
                 if (portal.id != activeId) {
@@ -263,18 +328,11 @@ class TvGuideActivity : AppCompatActivity() {
     }
 
     private fun refreshChannels() {
-        IptvRepository.ensureBackupEpgForGroup(selectedGroup)
-        val all = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
-        channels = when (selectedGroup) {
-            "All channels" -> all
-            "Favorites" -> {
-                val favs = prefs.getFavourites()
-                all.filter { favs.contains(it.streamUrl) }
-            }
-            else -> all.filter { it.category.ifBlank { "General" } == selectedGroup }
-        }
+        appPrefs().edit().putString(KEY_LAST_GROUP, selectedGroup).apply()
+        channels = filterChannelsForGroup(selectedGroup)
+        limit = 60
         rebuild(true)
-        scrollNow()
+        if (!pendingRestoreChannel) scrollNow()
     }
 
     private fun loadPortal(p: PrefsManager.SavedPortal, onDone: (() -> Unit)? = null) {
@@ -288,8 +346,7 @@ class TvGuideActivity : AppCompatActivity() {
             if (res.isSuccess) {
                 val saved = prefs.getSelectedGroups(ContentType.LIVE.name)
                 if (saved.isNotEmpty()) IptvRepository.applyGroupFilter(saved)
-                channels = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
-                selectedGroup = "All channels"
+                channels = filterChannelsForGroup(selectedGroup)
                 limit = 60
                 setStage(1, false)
                 refreshChannels()
@@ -460,6 +517,18 @@ class TvGuideActivity : AppCompatActivity() {
     }
 
     private fun rebuild(focusFirst: Boolean) {
+        if (pendingRestoreChannel) {
+            val url = savedChannelUrlForRestore ?: lastSelectedChannelUrl
+            val idx = if (!url.isNullOrBlank()) channels.indexOfFirst { it.streamUrl == url } else -1
+            if (idx >= limit) {
+                limit = ((idx / 60) + 1) * 60
+            }
+        }
+
+        val prevLeftY = if (::svLeft.isInitialized) svLeft.scrollY else 0
+        val prevRightY = if (::svRight.isInitialized) svRight.scrollY else 0
+        val prevHX = if (::hScroll.isInitialized) hScroll.scrollX else 0
+
         llLeft.removeAllViews(); llRight.removeAllViews()
         filteredCount = channels.size
         val dStart = timelineStartMs
@@ -478,6 +547,7 @@ class TvGuideActivity : AppCompatActivity() {
                 background = GradientDrawable().apply {
                     setColor(Color.parseColor("#11161D")); setStroke(dp(1), Color.parseColor("#1F2733"))
                 }
+                tag = item.streamUrl
             }
             leftRow.addView(TextView(this).apply {
                 text = (idx + 1).toString(); textSize = 12f; setTextColor(Color.parseColor("#60A5FA"))
@@ -507,6 +577,7 @@ class TvGuideActivity : AppCompatActivity() {
             val row = FrameLayout(this).apply {
                 layoutParams = LinearLayout.LayoutParams(totalW, dp(rowH))
                 setBackgroundColor(Color.parseColor("#0D1218"))
+                tag = item.streamUrl
             }
             val rawProgs = IptvRepository.getProgramsForChannel(item, dStart, dEnd)
                 .sortedBy { it.startMs }
@@ -518,7 +589,7 @@ class TvGuideActivity : AppCompatActivity() {
                 val isNow = now in p.startMs..p.endMs
                 val isPast = p.endMs <= now
                 val durMins = eMin - sMin
-                val blockW = dp(((durMins.coerceAtLeast(15.0)) * dpMin).toInt()).coerceAtLeast(dp(30))
+                val blockW = dp((durMins.coerceAtLeast(15.0) * dpMin).toInt()).coerceAtLeast(dp(30))
 
                 val baseBg = Color.parseColor(when {
                     isPast -> "#14181F"
@@ -534,13 +605,14 @@ class TvGuideActivity : AppCompatActivity() {
                     setBackgroundColor(baseBg)
                     isFocusable = !isPast
                     isFocusableInTouchMode = false
+                    tag = item.streamUrl
                 }
 
                 val titleText = p.title.ifBlank { "No information" }
                 val childTexts = mutableListOf<TextView>()
 
                 fun addChunk(startOffsetMin: Double, chunkMins: Double) {
-                    val chunkW = dp(((chunkMins.coerceAtLeast(15.0)) * dpMin).toInt()).coerceAtLeast(dp(30))
+                    val chunkW = dp((chunkMins.coerceAtLeast(15.0) * dpMin).toInt()).coerceAtLeast(dp(30))
                     val tv = TextView(this).apply {
                         text = titleText
                         textSize = 14f
@@ -559,8 +631,6 @@ class TvGuideActivity : AppCompatActivity() {
                     block.addView(tv)
                 }
 
-                // Short programs: normal single title.
-                // Long programs (> 75 min): repeat the title every 60 min so scrolling to "now" never shows a blank block.
                 if (durMins <= 75.0) {
                     addChunk(0.0, durMins)
                 } else {
@@ -575,6 +645,7 @@ class TvGuideActivity : AppCompatActivity() {
                 if (!isPast) {
                     block.setOnFocusChangeListener { _, f ->
                         if (f) {
+                            lastSelectedChannelUrl = item.streamUrl
                             setStage(2, false)
                             block.setBackgroundColor(Color.parseColor("#D1D5DB"))
                             childTexts.forEach { it.setTextColor(Color.BLACK) }
@@ -584,6 +655,7 @@ class TvGuideActivity : AppCompatActivity() {
                         }
                     }
                     block.setOnClickListener {
+                        lastSelectedChannelUrl = item.streamUrl
                         setStage(2, false)
                         onProgramTap(item, p)
                     }
@@ -594,14 +666,49 @@ class TvGuideActivity : AppCompatActivity() {
             }
             llRight.addView(row)
         }
+
+        if (pendingRestoreChannel) {
+            val savedUrl = savedChannelUrlForRestore ?: lastSelectedChannelUrl
+            val idx = if (!savedUrl.isNullOrBlank()) channels.indexOfFirst { it.streamUrl == savedUrl } else -1
+            if (idx in channels.indices && idx < limit) {
+                val targetY = dp(rowH) * idx
+                svLeft.post { svLeft.scrollTo(0, targetY) }
+                svRight.post { svRight.scrollTo(svRight.scrollX, targetY) }
+                val savedHX = appPrefs().getInt(KEY_LAST_H_X, -1)
+                if (savedHX >= 0) hScroll.post { hScroll.scrollTo(savedHX, 0) }
+                llRight.post {
+                    val rowView = llRight.getChildAt(idx) as? ViewGroup
+                    if (rowView != null && stage == 2) {
+                        for (i in 0 until rowView.childCount) {
+                            val child = rowView.getChildAt(i)
+                            if (child.isFocusable) { child.requestFocus(); break }
+                        }
+                    }
+                }
+                updateInspectorForItem(channels[idx])
+            } else if (prevLeftY > 0 || prevHX > 0) {
+                svLeft.post { svLeft.scrollTo(0, prevLeftY) }
+                svRight.post { svRight.scrollTo(0, prevRightY) }
+                hScroll.post { hScroll.scrollTo(prevHX, 0) }
+            }
+            pendingRestoreChannel = false
+        } else {
+            if (prevLeftY > 0 || prevRightY > 0) {
+                svLeft.post { svLeft.scrollTo(0, prevLeftY) }
+                svRight.post { svRight.scrollTo(0, prevRightY) }
+            }
+            if (prevHX > 0) hScroll.post { hScroll.scrollTo(prevHX, 0) }
+        }
+
         if (focusFirst && firstBlock != null && stage == 2) llRight.post { firstBlock?.requestFocus() }
         updateNow()
-        updateDefaultInspector()
+        if (inlineItem == null) {
+            val target = channels.firstOrNull { it.streamUrl == lastSelectedChannelUrl } ?: channels.firstOrNull()
+            if (target != null) updateInspectorForItem(target)
+        }
     }
 
-    private fun updateDefaultInspector() {
-        if (inlineItem != null) return
-        val item = channels.firstOrNull() ?: return
+    private fun updateInspectorForItem(item: MediaItemModel) {
         val now = System.currentTimeMillis()
         val current = IptvRepository.getProgramsForChannel(item, now - 4 * 3600_000L, now + 8 * 3600_000L)
             .firstOrNull { now in it.startMs..it.endMs }
@@ -619,6 +726,20 @@ class TvGuideActivity : AppCompatActivity() {
             pbProgress.progress = 0
             tvRemaining.text = ""
         }
+    }
+
+    private fun saveCurrentPosition(item: MediaItemModel? = null) {
+        val target = item
+            ?: channels.firstOrNull { it.streamUrl == lastSelectedChannelUrl }
+            ?: inlineItem
+        val url = target?.streamUrl ?: lastSelectedChannelUrl ?: return
+        appPrefs().edit()
+            .putString("last_screen", "guide")
+            .putString(KEY_LAST_GROUP, selectedGroup)
+            .putString(KEY_LAST_CHANNEL_URL, url)
+            .putInt(KEY_LAST_H_X, hScroll.scrollX)
+            .putInt(KEY_LAST_STAGE, stage)
+            .apply()
     }
 
     private fun loadLogo(url: String, iv: ImageView, fb: TextView) {
@@ -644,6 +765,7 @@ class TvGuideActivity : AppCompatActivity() {
     }
 
     private fun onProgramTap(item: MediaItemModel, p: IptvRepository.GuideProgram) {
+        lastSelectedChannelUrl = item.streamUrl
         val now = System.currentTimeMillis()
         if (p.startMs > now) {
             AlertDialog.Builder(this).setTitle("Record this show?")
@@ -657,30 +779,15 @@ class TvGuideActivity : AppCompatActivity() {
     }
 
     private fun playInline(item: MediaItemModel) {
+        lastSelectedChannelUrl = item.streamUrl
+        saveCurrentPosition(item)
         prefs.addRecentItem(item)
         val exo = player ?: buildExo().also { player = it }
         previewView.player = exo
         exo.setMediaItem(MediaItem.fromUri(item.streamUrl))
         exo.prepare(); exo.playWhenReady = true
         inlineItem = item
-        tvInfoTitle.text = item.name
-        tvSourceGroup.text = selectedGroup
-
-        val now = System.currentTimeMillis()
-        val current = IptvRepository.getProgramsForChannel(item, now - 4 * 3600_000L, now + 8 * 3600_000L)
-            .firstOrNull { now in it.startMs..it.endMs }
-        if (current != null) {
-            tvInfoMeta.text = "${timeFmt.format(Date(current.startMs))} – ${timeFmt.format(Date(current.endMs))}"
-            val total = (current.endMs - current.startMs).coerceAtLeast(1L)
-            val remain = (current.endMs - now).coerceAtLeast(0L)
-            val pct = ((now - current.startMs) * 100 / total).toInt().coerceIn(0, 100)
-            pbProgress.progress = pct
-            tvRemaining.text = "${remain / 60_000} min"
-        } else {
-            tvInfoMeta.text = ""
-            pbProgress.progress = 0
-            tvRemaining.text = ""
-        }
+        updateInspectorForItem(item)
     }
 
     private fun buildExo(): ExoPlayer {
@@ -694,6 +801,8 @@ class TvGuideActivity : AppCompatActivity() {
 
     private fun openFull(item: MediaItemModel?) {
         if (item == null) return
+        lastSelectedChannelUrl = item.streamUrl
+        saveCurrentPosition(item)
         launchedFullPlayer = true
         player?.pause()
         startActivity(Intent(this, PlayerActivity::class.java).apply {
@@ -733,6 +842,9 @@ class TvGuideActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyFullscreen()
+        appPrefs().edit().putString("last_screen", "guide").apply()
+
         val now = System.currentTimeMillis()
         if (now - timelineStartMs > 8 * 3600_000L) {
             timelineStartMs = now - 4 * 3600_000L
@@ -741,21 +853,36 @@ class TvGuideActivity : AppCompatActivity() {
         if (saved.isNotEmpty()) IptvRepository.applyGroupFilter(saved)
         val updated = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
         if (updated.size != channels.size || updated.map { it.streamUrl } != channels.map { it.streamUrl }) {
-            channels = updated; limit = 60
+            channels = filterChannelsForGroup(selectedGroup)
+            limit = 60
             if (stage < 2) setStage(stage, false)
+            pendingRestoreChannel = !savedChannelUrlForRestore.isNullOrBlank()
             rebuild(false)
-            scrollNow()
+            if (!pendingRestoreChannel) scrollNow()
         } else if (stage < 2) {
             rebuildGroupsPanel()
             if (llLeft.childCount == 0) rebuild(false)
         }
+
         if (launchedFullPlayer) {
             launchedFullPlayer = false
-            player?.pause(); inlineItem = null; previewView.player = null
-            setStage(1, false)
+            val urlToRestore = inlineItem?.streamUrl ?: lastSelectedChannelUrl ?: savedChannelUrlForRestore
+            player?.pause()
+            inlineItem = null
+            previewView.player = null
+            if (!urlToRestore.isNullOrBlank()) {
+                savedChannelUrlForRestore = urlToRestore
+                lastSelectedChannelUrl = urlToRestore
+                pendingRestoreChannel = true
+            }
+            val restoredStage = appPrefs().getInt(KEY_LAST_STAGE, 2).coerceIn(1, 2)
+            setStage(restoredStage, false)
             rebuild(false)
-            scrollNow()
+            savedChannelUrlForRestore?.let { u ->
+                channels.firstOrNull { it.streamUrl == u }?.let { updateInspectorForItem(it) }
+            }
         }
+
         hScroll.removeCallbacks(timeTicker)
         hScroll.post(timeTicker)
         lastEpgVersion = -1
@@ -765,6 +892,10 @@ class TvGuideActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        val target = inlineItem ?: channels.firstOrNull { it.streamUrl == lastSelectedChannelUrl }
+        if (target != null || lastSelectedChannelUrl != null) {
+            saveCurrentPosition(target)
+        }
         hScroll.removeCallbacks(timeTicker)
         hScroll.removeCallbacks(epgWaitTicker)
     }
