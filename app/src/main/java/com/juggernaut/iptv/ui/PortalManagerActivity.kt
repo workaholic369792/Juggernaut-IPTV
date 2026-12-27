@@ -15,9 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import com.juggernaut.iptv.data.IptvRepository
 import com.juggernaut.iptv.data.PrefsManager
 import com.juggernaut.iptv.model.ContentType
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class PortalManagerActivity : AppCompatActivity() {
 
@@ -143,9 +141,7 @@ class PortalManagerActivity : AppCompatActivity() {
                 setPadding(0, dp(4), 0, dp(12))
             })
 
-            val btnScroll = HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-            }
+            val btnScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
             val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             btnRow.addView(makeBtn(if (isActive) "▶ RELOAD" else "▶ PLAY") { loadPortal(p) })
             btnRow.addView(makeBtn("📡 EPG") { showEpgSourcesDialog(p) })
@@ -180,14 +176,13 @@ class PortalManagerActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#111418"))
         }
 
-        val title = TextView(this).apply {
+        root.addView(TextView(this).apply {
             text = "EPG sources"
             textSize = 20f
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
             setPadding(0, 0, 0, dp(12))
-        }
-        root.addView(title)
+        })
 
         val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
@@ -216,6 +211,7 @@ class PortalManagerActivity : AppCompatActivity() {
                     buttonTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#22D3EE"))
                     setOnCheckedChangeListener { _, checked ->
                         IptvRepository.setSourceEnabled(src.id, checked)
+                        rebuildList()
                     }
                 }
                 row.addView(cb)
@@ -239,8 +235,8 @@ class PortalManagerActivity : AppCompatActivity() {
                 })
                 row.addView(col)
 
-                if (!src.isPlaylist && src.id.startsWith("custom:")) {
-                    val del = TextView(this).apply {
+                if (!src.isPlaylist) {
+                    row.addView(TextView(this).apply {
                         text = "🗑"
                         textSize = 16f
                         setTextColor(Color.parseColor("#EF4444"))
@@ -249,8 +245,7 @@ class PortalManagerActivity : AppCompatActivity() {
                             IptvRepository.removeCustomSource(src.id)
                             rebuildList()
                         }
-                    }
-                    row.addView(del)
+                    })
                 }
 
                 listCol.addView(row)
@@ -258,17 +253,14 @@ class PortalManagerActivity : AppCompatActivity() {
         }
         rebuildList()
 
-        val addBtn = TextView(this).apply {
+        root.addView(TextView(this).apply {
             text = "+  Add source"
             textSize = 15f
             setTextColor(Color.parseColor("#22D3EE"))
             setTypeface(null, Typeface.BOLD)
             setPadding(dp(8), dp(14), dp(8), dp(10))
-            setOnClickListener {
-                showAddCustomEpgDialog { rebuildList() }
-            }
-        }
-        root.addView(addBtn)
+            setOnClickListener { showAddCustomEpgDialog { rebuildList() } }
+        })
 
         root.addView(TextView(this).apply {
             text = "EPG sources should be assigned in the playlist settings"
@@ -316,12 +308,9 @@ class PortalManagerActivity : AppCompatActivity() {
             .setPositiveButton("Add") { _, _ ->
                 val name = nameEd.text.toString().trim()
                 val url = urlEd.text.toString().trim()
-                if (url.isNotBlank()) {
-                    val ok = IptvRepository.addCustomSource(name, url)
-                    if (ok) {
-                        Toast.makeText(this, "EPG source added", Toast.LENGTH_SHORT).show()
-                        onDone()
-                    }
+                if (url.isNotBlank() && IptvRepository.addCustomSource(name, url)) {
+                    Toast.makeText(this, "EPG source added", Toast.LENGTH_SHORT).show()
+                    onDone()
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -393,14 +382,13 @@ class PortalManagerActivity : AppCompatActivity() {
         val bg = GradientDrawable().apply {
             setColor(Color.parseColor("#1E293B")); setStroke(dp(2), accent); cornerRadius = dp(12).toFloat()
         }
-        val tv = TextView(this).apply {
+        return TextView(this).apply {
             text = label; textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             background = bg; setPadding(dp(12), dp(8), dp(12), dp(8))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) }
             tvFocus(this, bg, accent)
             setOnClickListener { click() }
         }
-        return tv
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
