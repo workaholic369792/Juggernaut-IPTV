@@ -7,9 +7,6 @@ import com.juggernaut.iptv.model.PortalConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -27,7 +24,7 @@ object IptvRepository {
         "https://www.open-epg.com/files/canada.xml.gz"
     )
 
-    private val backupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val epgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     var rawLive: List<MediaItemModel> = emptyList()
     var rawVod: List<MediaItemModel> = emptyList()
@@ -41,11 +38,11 @@ object IptvRepository {
     var detectedEpgUrl: String = ""
     var epgStatusText: String = "Built-in guide active"
 
-    // Increments each time EPG data changes; TvGuideActivity watches this to rebuild
     @Volatile
     var epgVersion: Int = 0
 
     private var activeConfig: PortalConfig? = null
+
     @Volatile
     private var epgLoading = false
 
@@ -99,7 +96,6 @@ object IptvRepository {
 
             applyGroupFilter(emptySet())
 
-            // Playlist returns immediately; EPG loads in background
             startEpgLoadInBackground(config)
 
             Result.success(true)
@@ -113,9 +109,9 @@ object IptvRepository {
         if (epgLoading) return
         epgLoading = true
         epgStatusText = "Loading playlist EPG..."
-        backupScope.launch {
-            // 1) Playlist's own EPG — fast path
+        epgScope.launch {
             try {
+                // 1) Primary EPG from the playlist
                 val epgUrl = PlaylistFetcher.resolveEpgUrl(cfg, detectedEpgUrl)
                 if (epgUrl.isNotBlank()) {
                     val result: Pair<Map<String, EpgList>?, String>? = runCatching {
@@ -125,23 +121,29 @@ object IptvRepository {
                     if (res != null) {
                         epgMap = res
                         epgStatusText = result.second
-                        epgVersion++          // Guide rebuilds now with primary EPG
+                        epgVersion++
                     }
                 }
             } catch (_: Throwable) { }
 
-            // 2) Backup EPGs in parallel — fill in what the playlist EPG missed
-            backupScope.launch {
-                try {
-                    val backups = loadBackupEpgsParallel()
-                    backupEpgMaps = backups
-                    if (backups.isNotEmpty()) {
-                        epgStatusText = "Backup EPG active (${backups.size}/${BACKUP_EPG_URLS.size})"
-                    }
-                } catch (_: Throwable) { }
-                epgVersion++              // Guide rebuilds again with backup data
-                epgLoading = false
-            }
+            try {
+                // 2) Backups loaded sequentially to avoid CPU/memory spike (no ANR)
+                val loaded = mutableListOf<Map<String, EpgList>>()
+                for (url in BACKUP_EPG_URLS) {
+                    val result: Pair<Map<String, EpgList>?, String>? = runCatching {
+                        PlaylistFetcher.loadEpg(url)
+                    }.getOrNull()
+                    val res = result?.first
+                    if (res != null && res.isNotEmpty()) loaded.add(res)
+                }
+                backupEpgMaps = loaded
+                if (loaded.isNotEmpty()) {
+                    epgStatusText = "Backup EPG active (${loaded.size}/${BACKUP_EPG_URLS.size})"
+                }
+            } catch (_: Throwable) { }
+
+            epgVersion++
+            epgLoading = false
         }
     }
 
@@ -156,17 +158,6 @@ object IptvRepository {
         epgVersion++
         epgLoading = false
         startEpgLoadInBackground(config)
-    }
-
-    private suspend fun loadBackupEpgsParallel(): List<Map<String, EpgList>> = coroutineScope {
-        BACKUP_EPG_URLS.map { url ->
-            async(Dispatchers.IO) {
-                val result: Pair<Map<String, EpgList>?, String>? = runCatching {
-                    PlaylistFetcher.loadEpg(url)
-                }.getOrNull()
-                result?.first
-            }
-        }.awaitAll().filterNotNull().filter { it.isNotEmpty() }
     }
 
     fun hasEpg(): Boolean = epgMap.isNotEmpty() || backupEpgMaps.isNotEmpty()
