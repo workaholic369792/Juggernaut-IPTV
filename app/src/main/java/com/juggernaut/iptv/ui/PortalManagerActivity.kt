@@ -176,17 +176,35 @@ class PortalManagerActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#111418"))
         }
 
+        // Title
         root.addView(TextView(this).apply {
             text = "EPG sources"
             textSize = 20f
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
-            setPadding(0, 0, 0, dp(12))
+            setPadding(0, 0, 0, dp(8))
         })
+
+        // "+ ADD EPG SOURCE" button at top — always visible
+        val addBtn = TextView(this).apply {
+            text = "+  ADD EPG SOURCE"
+            textSize = 14f
+            setTextColor(Color.BLACK)
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#22D3EE"))
+                cornerRadius = dp(10).toFloat()
+            }
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) }
+        }
+        root.addView(addBtn)
 
         val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, dp(360))
+            layoutParams = LinearLayout.LayoutParams(-1, dp(220))
             addView(listCol)
         }
         root.addView(scroll)
@@ -211,7 +229,6 @@ class PortalManagerActivity : AppCompatActivity() {
                     buttonTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#22D3EE"))
                     setOnCheckedChangeListener { _, checked ->
                         IptvRepository.setSourceEnabled(src.id, checked)
-                        rebuildList()
                     }
                 }
                 row.addView(cb)
@@ -241,6 +258,7 @@ class PortalManagerActivity : AppCompatActivity() {
                         textSize = 16f
                         setTextColor(Color.parseColor("#EF4444"))
                         setPadding(dp(10), dp(4), dp(4), dp(4))
+                        isFocusable = true
                         setOnClickListener {
                             IptvRepository.removeCustomSource(src.id)
                             rebuildList()
@@ -253,21 +271,9 @@ class PortalManagerActivity : AppCompatActivity() {
         }
         rebuildList()
 
-        root.addView(TextView(this).apply {
-            text = "+  Add source"
-            textSize = 15f
-            setTextColor(Color.parseColor("#22D3EE"))
-            setTypeface(null, Typeface.BOLD)
-            setPadding(dp(8), dp(14), dp(8), dp(10))
-            setOnClickListener { showAddCustomEpgDialog { rebuildList() } }
-        })
-
-        root.addView(TextView(this).apply {
-            text = "EPG sources should be assigned in the playlist settings"
-            textSize = 12f
-            setTextColor(Color.parseColor("#64748B"))
-            setPadding(dp(8), dp(4), dp(8), dp(8))
-        })
+        addBtn.setOnClickListener {
+            showAddCustomEpgDialog { rebuildList() }
+        }
 
         val dlg = AlertDialog.Builder(this)
             .setView(root)
@@ -288,13 +294,13 @@ class PortalManagerActivity : AppCompatActivity() {
             setPadding(dp(20), dp(12), dp(20), dp(8))
         }
         val nameEd = EditText(this).apply {
-            hint = "Source name (e.g. My EPG)"
+            hint = "Source name (e.g. USA EPG)"
             inputType = InputType.TYPE_CLASS_TEXT
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#64748B"))
         }
         val urlEd = EditText(this).apply {
-            hint = "http://.../xmltv.php?username=...&password=..."
+            hint = "https://.../unitedstates.xml.gz"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#64748B"))
