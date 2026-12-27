@@ -59,11 +59,13 @@ object GuideData {
             .replace(rxSuffix, "")
             .trim()
 
-        val candidates = ArrayList<String>(12)
+        val candidates = ArrayList<String>(16)
         if (item.epgChannelId.isNotBlank()) {
-            candidates.add(item.epgChannelId.lowercase())
-            candidates.add(normKey(item.epgChannelId))
-            candidates.add(item.epgChannelId.lowercase() + ".us")
+            val idLower = item.epgChannelId.lowercase()
+            candidates.add(idLower)
+            candidates.add(normKey(idLower))
+            candidates.add(idLower.removeSuffix(".us").removeSuffix(".uk").removeSuffix(".ca"))
+            candidates.add(idLower + ".us")
         }
         if (rawName.isNotBlank()) {
             candidates.add(rawName.lowercase())
@@ -80,10 +82,9 @@ object GuideData {
             candidates.add(cleaned.lowercase() + ".us")
         }
 
-        // Fast exact lookup only — aliases/normalized keys are already inserted during EPG load
         for (id in candidates) {
             if (id.isBlank()) continue
-            val list = epgMap[id] ?: epgMap.entries.firstOrNull { it.key.equals(id, true) }?.value
+            val list = epgMap[id]
             if (!list.isNullOrEmpty()) {
                 val overlap = list
                     .filter { it.endTimeMs > dayStartMs && it.startTimeMs < dayEndMs && it.title.isNotBlank() }
@@ -92,7 +93,6 @@ object GuideData {
                 if (overlap.isNotEmpty()) return overlap
             }
         }
-
         return emptyList()
     }
 }
