@@ -94,12 +94,13 @@ class TvGuideActivity : AppCompatActivity() {
 
     private val epgWaitTicker = object : Runnable {
         override fun run() {
+            if (isFinishing || isDestroyed) return
             if (IptvRepository.epgVersion != lastEpgVersion) {
                 lastEpgVersion = IptvRepository.epgVersion
                 rebuild(false)
                 scrollNow()
             }
-            hScroll.postDelayed(this, 1000)
+            hScroll.postDelayed(this, 1500)
         }
     }
 
@@ -410,7 +411,7 @@ class TvGuideActivity : AppCompatActivity() {
             maybeMore(y, svRight)
         }
     }
-        private fun fillGuideGaps(
+         private fun fillGuideGaps(
         channelId: String,
         progs: List<IptvRepository.GuideProgram>,
         dStart: Long,
