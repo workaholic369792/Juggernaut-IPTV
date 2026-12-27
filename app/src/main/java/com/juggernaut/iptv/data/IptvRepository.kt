@@ -106,22 +106,79 @@ object IptvRepository {
             activeConfig = config
 
             if (config.mode == "XTREAM") {
-                val server = PlaylistFetcher.normalizeUrl(config.serverUrl)
-                if (server.isBlank() || config.username.isBlank() || config.password.isBlank())
+                var server = PlaylistFetcher.extractServerBase(config.serverUrl)
+                var username = config.username.trim()
+                var password = config.password.trim()
+
+                // If user pasted full get.php URL into Server field with blank credentials, parse them
+                if (server.isNotBlank() && (username.isBlank() || password.isBlank())) {
+                    val raw = PlaylistFetcher.normalizeUrl(config.serverUrl)
+                    val uri = android.net.Uri.parse(raw)
+                    val u = uri.getQueryParameter("username")
+                    val p = uri.getQueryParameter("password")
+                    if (!u.isNullOrBlank()) username = u
+                    if (!p.isNullOrBlank()) password = p
+                }
+
+                if (server.isBlank() || username.isBlank() || password.isBlank())
                     return@withContext Result.failure(Exception("Enter Server URL, Username, and Password"))
-                val c = config.copy(serverUrl = server)
-                val base = "$server/player_api.php?username=${config.username}&password=${config.password}"
-                rawLive = runCatching { PlaylistFetcher.fetchXtreamLive(c, "$base&action=get_live_streams") }.getOrElse { emptyList() }
-                rawVod = runCatching { PlaylistFetcher.fetchXtreamVod(c, "$base&action=get_vod_streams") }.getOrElse { emptyList() }
+
+                val c = config.copy(serverUrl = server, username = username, password = password)
+                activeConfig = c
+
+                val encUser = android.net.Uri.encode(username)
+                val encPass = android.net.Uri.encode(password)
+                val base = "$server/player_api.php?username=$encUser&password=$encPass"
+
+                val err = StringBuilder()
+                rawLive = try {
+                    PlaylistFetcher.fetchXtreamLive(c, "$base&action=get_live_streams")
+                } catch (t: Throwable) {
+                    err.append(t.message ?: "Xtream live failed")
+                    emptyList()
+                }
+                rawVod = try {
+                    PlaylistFetcher.fetchXtreamVod(c, "$base&action=get_vod_streams")
+                } catch (_: Throwable) { emptyList() }
                 rawSeries = emptyList()
+
+                if (rawLive.isEmpty()) {
+                    // Fallback to M3U get.php with the same credentials
+                    val fallbackUrl = "$server/get.php?username=$encUser&password=$encPass&type=m3u_plus&output=ts"
+                    val parsed = try {
+                        PlaylistFetcher.fetchM3uStream(fallbackUrl)
+                    } catch (t: Throwable) {
+                        err.append("; M3U fallback: ${t.message ?: "failed"}")
+                        emptyList()
+                    }
+                    if (parsed.isNotEmpty()) {
+                        rawLive = parsed.filter { it.type == ContentType.LIVE }
+                        rawVod = parsed.filter { it.type == ContentType.VOD }
+                        rawSeries = parsed.filter { it.type == ContentType.SERIES }
+                        if (rawLive.isEmpty()) rawLive = parsed
+                    }
+                }
+
                 if (rawLive.isEmpty() && rawVod.isEmpty())
-                    return@withContext Result.failure(Exception("No channels found. Check Xtream login."))
+                    return@withContext Result.failure(Exception("No channels found. $err"))
             } else {
-                val m3u = PlaylistFetcher.normalizeUrl(config.m3uUrl)
+                val rawM3u = config.m3uUrl.trim()
+                val m3u = PlaylistFetcher.normalizeUrl(rawM3u)
                 if (m3u.isBlank() || (!m3u.startsWith("http://", true) && !m3u.startsWith("https://", true)))
                     return@withContext Result.failure(Exception("Enter full M3U URL starting with http://"))
-                val parsed = runCatching { PlaylistFetcher.fetchM3uStream(m3u) }.getOrElse { emptyList() }
-                if (parsed.isEmpty()) return@withContext Result.failure(Exception("No channels loaded. Check M3U URL."))
+
+                val normalizedConfig = config.copy(m3uUrl = m3u)
+                activeConfig = normalizedConfig
+
+                val parsed = try {
+                    PlaylistFetcher.fetchM3uStream(m3u)
+                } catch (t: Throwable) {
+                    return@withContext Result.failure(Exception(t.message ?: "Failed to load M3U"))
+                }
+
+                if (parsed.isEmpty())
+                    return@withContext Result.failure(Exception("No channels loaded. The server returned an unsupported playlist."))
+
                 rawLive = parsed.filter { it.type == ContentType.LIVE }
                 rawVod = parsed.filter { it.type == ContentType.VOD }
                 rawSeries = parsed.filter { it.type == ContentType.SERIES }
@@ -130,7 +187,7 @@ object IptvRepository {
 
             applyGroupFilter(emptySet())
 
-            startEpgLoadInBackground(config)
+            startEpgLoadInBackground(activeConfig ?: config)
 
             Result.success(true)
         } catch (t: Throwable) {
@@ -141,7 +198,6 @@ object IptvRepository {
     fun startEpgLoadInBackground(config: PortalConfig? = activeConfig) {
         val cfg = config ?: return
         epgScope.launch {
-            // 1) Playlist EPG
             val epgUrl = PlaylistFetcher.resolveEpgUrl(cfg, detectedEpgUrl)
             primaryEpgUrl = epgUrl
             if (epgUrl.isNotBlank() && !isSourceDisabled("playlist")) {
@@ -168,7 +224,6 @@ object IptvRepository {
                 epgStatusText = "No EPG in playlist — add one in EPG sources"
             }
 
-            // 2) User-added custom EPGs
             val customs = listEpgSources().filter {
                 it.enabled && it.id.startsWith("custom:") && it.url.isNotBlank()
             }
@@ -193,12 +248,10 @@ object IptvRepository {
             .trim()
         if (g.isEmpty()) return null
 
-        // Canada first
         if (g.contains("CANADA") || g.contains("CANADIAN") || g == "CA" ||
             g.startsWith("CA ") || g.contains(" CA ") || g.contains("CA TSN") || g.contains("TSN")
         ) return "CANADA"
 
-        // UK next
         if (g.contains("UK") || g.contains("UNITED KINGDOM") || g.contains("ENGLISH") ||
             g.contains("EPL") || g.contains("PREMIER LEAGUE") || g.contains("SCOTTISH") ||
             g.contains("EFL") || g.contains("FA CUP") || g.contains("SKY SPORTS") ||
@@ -206,7 +259,6 @@ object IptvRepository {
             g.contains("LEAGUE OF IRELAND") || g.contains("NATIONAL LEAGUE")
         ) return "UK"
 
-        // USA / sports / general
         if (g.contains("USA") || g.contains(" US ") || g.startsWith("US ") || g.contains("AMERICA") ||
             g.contains("NFL") || g.contains("NBA") || g.contains("MLB") || g.contains("NHL") ||
             g.contains("NCAA") || g.contains("MLS") || g.contains("WNBA") || g.contains("UFL") ||
