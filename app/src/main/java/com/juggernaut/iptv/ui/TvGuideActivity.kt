@@ -262,7 +262,6 @@ class TvGuideActivity : AppCompatActivity() {
     }
 
     private fun refreshChannels() {
-        IptvRepository.ensureBackupEpgForGroup(selectedGroup)
         val all = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
         channels = when (selectedGroup) {
             "All channels" -> all
