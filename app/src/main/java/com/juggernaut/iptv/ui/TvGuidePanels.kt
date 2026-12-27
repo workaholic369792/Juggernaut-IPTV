@@ -73,8 +73,7 @@ object TvGuidePanels {
             "SPORTS" to "🏆|Sports",
             "MOVIES" to "🎬|Movies",
             "SHOWS" to "📼|Series",
-            "RECORDINGS" to "⏺|Recordings",
-            "MY_LIST" to "🔖|My list"
+            "RECORDINGS" to "⏺|Recordings"
         )
 
         items.forEach { (key, raw) ->
