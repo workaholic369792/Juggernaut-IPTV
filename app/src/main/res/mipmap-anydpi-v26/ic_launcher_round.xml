@@ -3,7 +3,7 @@
     <background android:drawable="@android:color/black" />
     <foreground>
         <inset
-            android:drawable="@drawable/app_logo"
+            android:drawable="@drawable/app_logo_icon"
             android:inset="-35%" />
     </foreground>
 </adaptive-icon>
