@@ -24,7 +24,13 @@ internal object PlaylistFetcher {
     private const val MAX_LIVE = 15000
     private const val MAX_VOD = 2000
     private const val MAX_SERIES = 500
-    private const val MAX_EPG_PROGRAMS = 150000
+    private const val MAX_EPG_PROGRAMS = 120000
+
+    private val rxQuality = Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264)\\b")
+    private val rxRegion = Regex("\\b(east|west|central|mountain|pacific)\\b")
+    private val rxPrefix = Regex("(?i)^[a-z]{2,3}\\s*\\|\\s*")
+    private val rxSuffix = Regex("(?i)\\s*\\|\\s*.*$")
+    private val rxNonAlnum = Regex("[^a-z0-9]")
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -199,11 +205,11 @@ internal object PlaylistFetcher {
     }
 
     private fun normAlias(s: String): String = s.lowercase()
-        .replace(Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264)\\b"), "")
-        .replace(Regex("\\b(east|west|central|mountain|pacific)\\b"), "")
-        .replace(Regex("(?i)^[a-z]{2,3}\\s*\\|\\s*"), "")
-        .replace(Regex("(?i)\\s*\\|\\s*.*$"), "")
-        .replace(Regex("[^a-z0-9]"), "")
+        .replace(rxQuality, "")
+        .replace(rxRegion, "")
+        .replace(rxPrefix, "")
+        .replace(rxSuffix, "")
+        .replace(rxNonAlnum, "")
 
     fun loadEpg(url: String): Pair<Map<String, IptvRepository.EpgList>?, String> {
         return try {
@@ -254,9 +260,13 @@ internal object PlaylistFetcher {
                         XmlPullParser.END_TAG -> {
                             when (parser.name) {
                                 "channel" -> {
-                                    if (inChannel && currentChannelId.isNotBlank() && displayName.isNotBlank()) {
-                                        val norm = normAlias(displayName)
-                                        if (norm.isNotBlank()) aliases[norm] = currentChannelId
+                                    if (inChannel && currentChannelId.isNotBlank()) {
+                                        if (displayName.isNotBlank()) {
+                                            val norm = normAlias(displayName)
+                                            if (norm.isNotBlank()) aliases[norm] = currentChannelId
+                                        }
+                                        val normId = normAlias(currentChannelId)
+                                        if (normId.isNotBlank()) aliases[normId] = currentChannelId
                                     }
                                     inChannel = false
                                 }
