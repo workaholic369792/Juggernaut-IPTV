@@ -797,9 +797,10 @@ class TvGuideActivity : AppCompatActivity() {
         .setReadTimeoutMs(30000)
         .setAllowCrossProtocolRedirects(true)
 
-    val loadControl = androidx.media3.exoplayer.upstream.DefaultLoadControl.Builder()
-        .setBufferDurationsMs(2000, 12000, 1500, 2500)
-        .build()
+    val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+    .setBufferDurationsMs(15000, 60000, 2500, 5000)
+    .setPrioritizeTimeOverSizeThresholds(true)
+    .build()
 
     return ExoPlayer.Builder(this)
         .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
