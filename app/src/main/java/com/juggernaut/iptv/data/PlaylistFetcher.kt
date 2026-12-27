@@ -126,6 +126,7 @@ internal object PlaylistFetcher {
         var lastError: String? = null
         for (ua in UA_LIST) {
             try {
+                var result: List<MediaItemModel>? = null
                 client.newCall(req(url, ua)).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         lastError = "HTTP ${resp.code}"
@@ -161,12 +162,13 @@ internal object PlaylistFetcher {
                             o.optString("epg_channel_id", "")
                         ))
                     }
-                    if (list.isEmpty()) {
+                    if (list.isNotEmpty()) {
+                        result = list
+                    } else {
                         lastError = "Xtream live streams array is empty"
-                        return@use
                     }
-                    return list
                 }
+                if (result != null) return result
             } catch (t: Throwable) {
                 lastError = t.message ?: t.javaClass.simpleName
             }
@@ -218,16 +220,17 @@ internal object PlaylistFetcher {
             }
         } catch (_: Throwable) { emptyList() }
     }
-
-    fun fetchM3uStream(url: String): List<MediaItemModel> {
+        fun fetchM3uStream(url: String): List<MediaItemModel> {
         val fixedUrl = fixM3uUrl(url)
         var lastError: String? = null
 
         for (ua in UA_LIST) {
             try {
+                var result: List<MediaItemModel>? = null
+                var errInUse: String? = null
                 client.newCall(req(fixedUrl, ua)).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        lastError = "HTTP ${resp.code}"
+                        errInUse = "HTTP ${resp.code}"
                         return@use
                     }
                     val rawStream = resp.body?.byteStream() ?: throw IllegalStateException("Empty response body")
@@ -282,17 +285,19 @@ internal object PlaylistFetcher {
                         }
                     }
 
-                    if (items.isEmpty()) {
+                    if (items.isNotEmpty()) {
+                        result = items
+                    } else {
                         val fb = firstNonBlank ?: ""
-                        lastError = when {
+                        errInUse = when {
                             fb.startsWith("<") -> "Server returned HTML/XML instead of M3U"
                             !sawExtInf && fb.isNotEmpty() -> "No #EXTINF entries found (response: ${fb.take(60)})"
                             else -> "No valid channel URLs found in playlist"
                         }
-                        return@use
                     }
-                    return items
                 }
+                if (result != null) return result
+                lastError = errInUse
             } catch (t: Throwable) {
                 lastError = t.message ?: t.javaClass.simpleName
             }
@@ -426,3 +431,4 @@ internal object PlaylistFetcher {
         }
         return 0L
     }
+}
