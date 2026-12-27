@@ -95,7 +95,7 @@ class TvGuideActivity : AppCompatActivity() {
     private val epgWaitTicker = object : Runnable {
         override fun run() {
             if (isFinishing || isDestroyed) return
-            if (!IptvRepository.isEpgLoading() && IptvRepository.epgVersion != lastEpgVersion) {
+            if (IptvRepository.epgVersion != lastEpgVersion) {
                 lastEpgVersion = IptvRepository.epgVersion
                 rebuild(false)
                 scrollNow()
@@ -133,6 +133,7 @@ class TvGuideActivity : AppCompatActivity() {
         setContentView(rootRow)
 
         setStage(0, false)
+        rebuild(false)
         scrollNow()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -262,6 +263,7 @@ class TvGuideActivity : AppCompatActivity() {
     }
 
     private fun refreshChannels() {
+        IptvRepository.ensureBackupEpgForGroup(selectedGroup)
         val all = IptvRepository.liveItems.ifEmpty { IptvRepository.rawLive }
         channels = when (selectedGroup) {
             "All channels" -> all
@@ -515,38 +517,108 @@ class TvGuideActivity : AppCompatActivity() {
                 val eMin = ((p.endMs - dStart) / 60_000.0).coerceIn(sMin, (timelineHours * 60).toDouble())
                 val isNow = now in p.startMs..p.endMs
                 val isPast = p.endMs <= now
-                val v = TextView(this).apply {
-                    text = p.title.ifBlank { "No information" }
-                    textSize = 14f
-                    setTextColor(Color.parseColor(if (isPast) "#5B6573" else "#E5E7EB"))
-                    gravity = Gravity.CENTER_VERTICAL; maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END; setPadding(dp(12), 0, dp(12), 0)
-                    setBackgroundColor(Color.parseColor(when {
-                        isPast -> "#14181F"
-                        isNow -> "#2B3038"
-                        else -> "#1C2127"
-                    }))
+                val durMins = eMin - sMin
+                val blockW = dp(((durMins.coerceAtLeast(15.0)) * dpMin).toInt()).coerceAtLeast(dp(30))
+
+                val baseBg = Color.parseColor(when {
+                    isPast -> "#14181F"
+                    isNow -> "#2B3038"
+                    else -> "#1C2127"
+                })
+                val baseTextColor = Color.parseColor(if (isPast) "#5B6573" else "#E5E7EB")
+
+                val block = FrameLayout(this).apply {
+                    layoutParams = FrameLayout.LayoutParams(blockW, dp(rowH - 2)).apply {
+                        leftMargin = dp((sMin * dpMin).toInt()); topMargin = dp(1)
+                    }
+                    setBackgroundColor(baseBg)
                     isFocusable = !isPast
                     isFocusableInTouchMode = false
                 }
-                if (!isPast) {
-                    v.setOnFocusChangeListener { view, f ->
-                        val tv = view as TextView
-                        if (f) { setStage(2, false); tv.setBackgroundColor(Color.parseColor("#D1D5DB")); tv.setTextColor(Color.BLACK) }
-                        else { tv.setBackgroundColor(Color.parseColor(if (isNow) "#2B3038" else "#1C2127")); tv.setTextColor(Color.parseColor("#E5E7EB")) }
+
+                val titleText = p.title.ifBlank { "No information" }
+                val childTexts = mutableListOf<TextView>()
+
+                fun addChunk(startOffsetMin: Double, chunkMins: Double) {
+                    val chunkW = dp(((chunkMins.coerceAtLeast(15.0)) * dpMin).toInt()).coerceAtLeast(dp(30))
+                    val tv = TextView(this).apply {
+                        text = titleText
+                        textSize = 14f
+                        setTextColor(baseTextColor)
+                        gravity = Gravity.CENTER_VERTICAL
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                        setPadding(dp(12), 0, dp(12), 0)
+                        isFocusable = false
+                        isClickable = false
+                        layoutParams = FrameLayout.LayoutParams(chunkW, -1).apply {
+                            leftMargin = dp((startOffsetMin * dpMin).toInt())
+                        }
                     }
-                    v.setOnClickListener { setStage(2, false); onProgramTap(item, p) }
-                    if (firstBlock == null) firstBlock = v
+                    childTexts.add(tv)
+                    block.addView(tv)
                 }
-                row.addView(v, FrameLayout.LayoutParams(
-                    dp(((eMin - sMin).coerceAtLeast(15.0) * dpMin).toInt()).coerceAtLeast(dp(30)),
-                    dp(rowH - 2)
-                ).apply { leftMargin = dp((sMin * dpMin).toInt()); topMargin = dp(1) })
+
+                // Short programs: normal single title.
+                // Long programs (> 75 min): repeat the title every 60 min so scrolling to "now" never shows a blank block.
+                if (durMins <= 75.0) {
+                    addChunk(0.0, durMins)
+                } else {
+                    var off = 0.0
+                    while (off < durMins) {
+                        val chunk = minOf(60.0, durMins - off)
+                        addChunk(off, chunk)
+                        off += 60.0
+                    }
+                }
+
+                if (!isPast) {
+                    block.setOnFocusChangeListener { _, f ->
+                        if (f) {
+                            setStage(2, false)
+                            block.setBackgroundColor(Color.parseColor("#D1D5DB"))
+                            childTexts.forEach { it.setTextColor(Color.BLACK) }
+                        } else {
+                            block.setBackgroundColor(baseBg)
+                            childTexts.forEach { it.setTextColor(baseTextColor) }
+                        }
+                    }
+                    block.setOnClickListener {
+                        setStage(2, false)
+                        onProgramTap(item, p)
+                    }
+                    if (firstBlock == null) firstBlock = block
+                }
+
+                row.addView(block)
             }
             llRight.addView(row)
         }
         if (focusFirst && firstBlock != null && stage == 2) llRight.post { firstBlock?.requestFocus() }
         updateNow()
+        updateDefaultInspector()
+    }
+
+    private fun updateDefaultInspector() {
+        if (inlineItem != null) return
+        val item = channels.firstOrNull() ?: return
+        val now = System.currentTimeMillis()
+        val current = IptvRepository.getProgramsForChannel(item, now - 4 * 3600_000L, now + 8 * 3600_000L)
+            .firstOrNull { now in it.startMs..it.endMs }
+        tvInfoTitle.text = current?.title?.ifBlank { item.name } ?: item.name
+        tvSourceGroup.text = selectedGroup
+        if (current != null) {
+            tvInfoMeta.text = "${timeFmt.format(Date(current.startMs))} – ${timeFmt.format(Date(current.endMs))}"
+            val total = (current.endMs - current.startMs).coerceAtLeast(1L)
+            val remain = (current.endMs - now).coerceAtLeast(0L)
+            val pct = ((now - current.startMs) * 100 / total).toInt().coerceIn(0, 100)
+            pbProgress.progress = pct
+            tvRemaining.text = "${remain / 60_000} min"
+        } else {
+            tvInfoMeta.text = ""
+            pbProgress.progress = 0
+            tvRemaining.text = ""
+        }
     }
 
     private fun loadLogo(url: String, iv: ImageView, fb: TextView) {
@@ -675,6 +747,7 @@ class TvGuideActivity : AppCompatActivity() {
             scrollNow()
         } else if (stage < 2) {
             rebuildGroupsPanel()
+            if (llLeft.childCount == 0) rebuild(false)
         }
         if (launchedFullPlayer) {
             launchedFullPlayer = false
