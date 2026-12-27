@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Collections
 
 object IptvRepository {
@@ -28,13 +29,6 @@ object IptvRepository {
         val loaded: Boolean
     )
 
-    // Regional backups — loaded only when needed
-    private val REGION_URLS = linkedMapOf(
-        "USA" to "https://www.open-epg.com/files/unitedstates.xml.gz",
-        "CANADA" to "https://www.open-epg.com/files/canada.xml.gz",
-        "UK" to "https://www.open-epg.com/files/unitedkingdom.xml.gz"
-    )
-
     private const val PREFS_NAME = "juggernaut_prefs"
     private const val KEY_CUSTOM_SOURCES = "custom_epg_sources_json"
     private const val KEY_DISABLED_SOURCES = "disabled_epg_source_ids"
@@ -44,6 +38,8 @@ object IptvRepository {
 
     private val loadingUrls: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
     private val loadedUrls: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+    private val customEpgByUrl: MutableMap<String, Map<String, EpgList>> =
+        Collections.synchronizedMap(linkedMapOf())
 
     var rawLive: List<MediaItemModel> = emptyList()
     var rawVod: List<MediaItemModel> = emptyList()
@@ -63,6 +59,9 @@ object IptvRepository {
     private var activeConfig: PortalConfig? = null
     private var primaryEpgUrl: String = ""
 
+    @Volatile
+    private var epgLoading = false
+
     fun init(context: Context) {
         appContext = context.applicationContext
     }
@@ -79,25 +78,28 @@ object IptvRepository {
         seriesItems = emptyList()
         epgMap = emptyMap()
         backupEpgMaps = emptyList()
+        customEpgByUrl.clear()
         detectedEpgUrl = ""
         epgStatusText = "Built-in guide active"
         activeConfig = null
         primaryEpgUrl = ""
         loadedUrls.clear()
         loadingUrls.clear()
+        epgLoading = false
     }
 
-    fun isEpgLoading(): Boolean = loadingUrls.isNotEmpty()
+    fun isEpgLoading(): Boolean = epgLoading
 
     suspend fun loadAllContent(config: PortalConfig): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
             detectedEpgUrl = ""
             epgMap = emptyMap()
             backupEpgMaps = emptyList()
-            epgStatusText = "Built-in guide active"
-            activeConfig = config
+            customEpgByUrl.clear()
             loadedUrls.clear()
             loadingUrls.clear()
+            epgStatusText = "Built-in guide active"
+            activeConfig = config
 
             if (config.mode == "XTREAM") {
                 val server = PlaylistFetcher.normalizeUrl(config.serverUrl)
@@ -124,8 +126,8 @@ object IptvRepository {
 
             applyGroupFilter(emptySet())
 
-            // Load only playlist EPG in background — no backups at startup
-            startPlaylistEpgInBackground(config)
+            // Only playlist EPG + user-added enabled EPGs load in background
+            startEpgLoadInBackground(config)
 
             Result.success(true)
         } catch (t: Throwable) {
@@ -133,76 +135,58 @@ object IptvRepository {
         }
     }
 
-    private fun startPlaylistEpgInBackground(config: PortalConfig) {
+    fun startEpgLoadInBackground(config: PortalConfig? = activeConfig) {
+        val cfg = config ?: return
+        if (epgLoading) return
+        epgLoading = true
         epgScope.launch {
             try {
-                val epgUrl = PlaylistFetcher.resolveEpgUrl(config, detectedEpgUrl)
+                // 1) Playlist's own EPG
+                val epgUrl = PlaylistFetcher.resolveEpgUrl(cfg, detectedEpgUrl)
                 primaryEpgUrl = epgUrl
-                if (epgUrl.isBlank()) return@launch
-                if (isSourceDisabled("playlist")) return@launch
-
-                loadingUrls.add(epgUrl)
-                epgStatusText = "Loading playlist EPG..."
-                val result = runCatching { PlaylistFetcher.loadEpg(epgUrl) }.getOrNull()
-                val res = result?.first
-                if (res != null && res.isNotEmpty()) {
-                    epgMap = res
-                    epgStatusText = result.second ?: "EPG loaded"
-                    loadedUrls.add(epgUrl)
-                    epgVersion++
-                } else {
-                    epgStatusText = result?.second ?: "Playlist EPG unavailable"
+                if (epgUrl.isNotBlank() && !isSourceDisabled("playlist")) {
+                    loadingUrls.add(epgUrl)
+                    epgStatusText = "Loading playlist EPG..."
+                    val result = runCatching { PlaylistFetcher.loadEpg(epgUrl) }.getOrNull()
+                    val res = result?.first
+                    if (res != null && res.isNotEmpty()) {
+                        epgMap = res
+                        epgStatusText = result.second ?: "Playlist EPG loaded"
+                        loadedUrls.add(epgUrl)
+                        epgVersion++
+                    } else {
+                        epgStatusText = result?.second ?: "No EPG in playlist"
+                    }
+                    loadingUrls.remove(epgUrl)
+                } else if (epgUrl.isBlank()) {
+                    epgStatusText = "No EPG in playlist — add one in EPG sources"
                 }
-            } finally {
-                if (primaryEpgUrl.isNotBlank()) loadingUrls.remove(primaryEpgUrl)
-                loadingUrls.clear()
-            }
-        }
-    }
 
-    /** Called when user picks a group in TV Guide. Loads only that region's backup EPG. */
-    fun ensureBackupEpgForGroup(groupName: String) {
-        val region = detectRegion(groupName) ?: return
-        val url = REGION_URLS[region] ?: return
-        val id = "region:$region"
-        if (isSourceDisabled(id)) return
-        if (loadedUrls.contains(url) || loadingUrls.contains(url)) return
-        loadBackupUrl(url, id)
-    }
-
-    private fun detectRegion(groupName: String): String? {
-        val g = groupName.uppercase()
-        return when {
-            g.contains("CANADA") || g.contains("| CA") || g.startsWith("CA ") || g.contains(" CA |") -> "CANADA"
-            g.contains("UNITED KINGDOM") || g.contains("| UK") || g.contains("UK |") ||
-                g.contains("ENGLISH") || g.contains("EPL") || g.contains("BRITISH") || g.contains("| GB") -> "UK"
-            g.contains("USA") || g.contains("| US") || g.startsWith("US ") || g.contains("AMERICA") ||
-                g.contains("NFL") || g.contains("NBA") || g.contains("MLB") || g.contains("NHL") ||
-                g.contains("SPORTS") || g.contains("PPV") || g.contains("LOCALS") || g.contains("TV") -> "USA"
-            else -> null
-        }
-    }
-
-    private fun loadBackupUrl(url: String, sourceId: String) {
-        if (url.isBlank() || isSourceDisabled(sourceId)) return
-        if (loadedUrls.contains(url) || loadingUrls.contains(url)) return
-        loadingUrls.add(url)
-        epgScope.launch {
-            try {
-                epgStatusText = "Loading EPG backup..."
-                val result = runCatching { PlaylistFetcher.loadEpg(url) }.getOrNull()
-                val res = result?.first
-                if (res != null && res.isNotEmpty()) {
-                    synchronized(this@IptvRepository) {
-                        backupEpgMaps = backupEpgMaps + res
-                        loadedUrls.add(url)
+                // 2) User-added custom EPG sources (sequential, enabled only)
+                val customs = listEpgSources().filter { it.enabled && !it.isPlaylist && it.url.isNotBlank() }
+                for (src in customs) {
+                    if (loadedUrls.contains(src.url)) continue
+                    loadingUrls.add(src.url)
+                    epgStatusText = "Loading EPG: ${src.name}..."
+                    val result = runCatching { PlaylistFetcher.loadEpg(src.url) }.getOrNull()
+                    val res = result?.first
+                    if (res != null && res.isNotEmpty()) {
+                        customEpgByUrl[src.url] = res
+                        backupEpgMaps = customEpgByUrl.values.toList()
+                        loadedUrls.add(src.url)
                         epgVersion++
                     }
-                    epgStatusText = "EPG backup active (${backupEpgMaps.size})"
+                    loadingUrls.remove(src.url)
                 }
-            } catch (_: Throwable) { }
-            finally {
-                loadingUrls.remove(url)
+
+                if (epgMap.isNotEmpty() || backupEpgMaps.isNotEmpty()) {
+                    epgStatusText = "Guide active (${(if (epgMap.isNotEmpty()) 1 else 0) + backupEpgMaps.size} EPG sources)"
+                }
+            } catch (_: Throwable) {
+                epgStatusText = "EPG load failed"
+            } finally {
+                epgLoading = false
+                epgVersion++
             }
         }
     }
@@ -211,26 +195,12 @@ object IptvRepository {
         val config = activeConfig ?: return
         epgMap = emptyMap()
         backupEpgMaps = emptyList()
+        customEpgByUrl.clear()
         loadedUrls.clear()
         loadingUrls.clear()
+        epgLoading = false
         epgVersion++
-        startPlaylistEpgInBackground(config)
-        // Also reload any enabled backup regions/custom sources sequentially
-        epgScope.launch {
-            val sources = listEpgSources().filter { it.enabled && !it.isPlaylist && it.url.isNotBlank() }
-            for (src in sources) {
-                if (loadedUrls.contains(src.url)) continue
-                val result = runCatching { PlaylistFetcher.loadEpg(src.url) }.getOrNull()
-                val res = result?.first
-                if (res != null && res.isNotEmpty()) {
-                    synchronized(this@IptvRepository) {
-                        backupEpgMaps = backupEpgMaps + res
-                        loadedUrls.add(src.url)
-                        epgVersion++
-                    }
-                }
-            }
-        }
+        startEpgLoadInBackground(config)
     }
 
     fun hasEpg(): Boolean = epgMap.isNotEmpty() || backupEpgMaps.isNotEmpty()
@@ -239,10 +209,7 @@ object IptvRepository {
         forceRefreshEpg()
         true to epgStatusText
     }
-
-    // ---- EPG Sources configuration (TiviMate-style panel) ----
-
-    fun listEpgSources(): List<EpgSource> {
+        fun listEpgSources(): List<EpgSource> {
         val p = prefs()
         val disabled = p?.getStringSet(KEY_DISABLED_SOURCES, emptySet())?.toSet() ?: emptySet()
         val out = mutableListOf<EpgSource>()
@@ -260,20 +227,6 @@ object IptvRepository {
                 loaded = pUrl.isNotBlank() && loadedUrls.contains(pUrl)
             )
         )
-
-        REGION_URLS.forEach { (region, url) ->
-            val id = "region:$region"
-            out.add(
-                EpgSource(
-                    id = id,
-                    name = region,
-                    url = url,
-                    isPlaylist = false,
-                    enabled = !disabled.contains(id),
-                    loaded = loadedUrls.contains(url)
-                )
-            )
-        }
 
         for (custom in loadCustomSources()) {
             out.add(
@@ -300,10 +253,28 @@ object IptvRepository {
         val set = (p.getStringSet(KEY_DISABLED_SOURCES, emptySet()) ?: emptySet()).toMutableSet()
         if (enabled) set.remove(id) else set.add(id)
         p.edit().putStringSet(KEY_DISABLED_SOURCES, set).apply()
+
         if (enabled) {
-            val src = listEpgSources().firstOrNull { it.id == id }
-            if (src != null && src.url.startsWith("http")) {
-                loadBackupUrl(src.url, id)
+            val src = listEpgSources().firstOrNull { it.id == id } ?: return
+            if (src.url.startsWith("http") && !loadedUrls.contains(src.url) && !epgLoading) {
+                epgLoading = true
+                epgScope.launch {
+                    try {
+                        loadingUrls.add(src.url)
+                        val result = runCatching { PlaylistFetcher.loadEpg(src.url) }.getOrNull()
+                        val res = result?.first
+                        if (res != null && res.isNotEmpty()) {
+                            customEpgByUrl[src.url] = res
+                            backupEpgMaps = customEpgByUrl.values.toList()
+                            loadedUrls.add(src.url)
+                            epgVersion++
+                        }
+                    } finally {
+                        loadingUrls.remove(src.url)
+                        epgLoading = false
+                        epgVersion++
+                    }
+                }
             }
         }
     }
@@ -326,7 +297,7 @@ object IptvRepository {
         val p = prefs() ?: return
         val arr = JSONArray()
         for ((id, name, url) in list) {
-            arr.put(org.json.JSONObject().put("id", id).put("name", name).put("url", url))
+            arr.put(JSONObject().put("id", id).put("name", name).put("url", url))
         }
         p.edit().putString(KEY_CUSTOM_SOURCES, arr.toString()).apply()
     }
@@ -339,7 +310,28 @@ object IptvRepository {
         val cleanName = name.trim().ifBlank { cleanUrl.substringAfter("://").substringBefore("/").take(24) }
         list.add(Triple(id, cleanName, cleanUrl))
         saveCustomSources(list)
-        loadBackupUrl(cleanUrl, id)
+
+        // Load it immediately in background
+        if (!loadedUrls.contains(cleanUrl) && !epgLoading) {
+            epgLoading = true
+            epgScope.launch {
+                try {
+                    loadingUrls.add(cleanUrl)
+                    val result = runCatching { PlaylistFetcher.loadEpg(cleanUrl) }.getOrNull()
+                    val res = result?.first
+                    if (res != null && res.isNotEmpty()) {
+                        customEpgByUrl[cleanUrl] = res
+                        backupEpgMaps = customEpgByUrl.values.toList()
+                        loadedUrls.add(cleanUrl)
+                        epgVersion++
+                    }
+                } finally {
+                    loadingUrls.remove(cleanUrl)
+                    epgLoading = false
+                    epgVersion++
+                }
+            }
+        }
         return true
     }
 
@@ -351,8 +343,6 @@ object IptvRepository {
         set.remove(id)
         p?.edit()?.putStringSet(KEY_DISABLED_SOURCES, set)?.apply()
     }
-
-    // ---- Existing methods ----
 
     fun getAllLiveGroups(): List<String> =
         rawLive.map { it.category.ifBlank { "General" } }.distinct().sorted()
@@ -492,4 +482,4 @@ object IptvRepository {
         }
         return primary
     }
-} 
+}
