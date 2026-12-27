@@ -8,6 +8,7 @@ object GuideData {
 
     private val rxQuality = Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|h264)\\b")
     private val rxRegion = Regex("\\b(east|west|central|mountain|pacific)\\b")
+    private val rxNoise = Regex("\\b(channel|network|television|tv|plus|the)\\b")
     private val rxPrefix = Regex("(?i)^[a-z]{2,3}\\s*\\|\\s*")
     private val rxSuffix = Regex("(?i)\\s*\\|\\s*.*$")
     private val rxNonAlnum = Regex("[^a-z0-9]")
@@ -15,6 +16,7 @@ object GuideData {
     fun normKey(s: String): String = s.lowercase()
         .replace(rxQuality, "")
         .replace(rxRegion, "")
+        .replace(rxNoise, "")
         .replace(rxPrefix, "")
         .replace(rxSuffix, "")
         .replace(rxNonAlnum, "")
